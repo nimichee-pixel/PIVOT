@@ -1,0 +1,6 @@
+{
+  "name": "PIVOT",
+  "description": "PIVOT (Property Inspection Valuation Order Tool) - Property inspection and valuation order management platform featuring circular hub landing, inspector field route/checklist, photo capture, and admin review dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

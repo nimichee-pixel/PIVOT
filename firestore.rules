@@ -1,0 +1,1359 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRole(role) {
+      return role in ['OWNER', 'PARTNER', 'CONTRACTOR', 'SUBCONTRACTOR', 'INVESTOR'];
+    }
+
+    function isValidJoinRole(role) {
+      return role in ['PARTNER', 'CONTRACTOR', 'SUBCONTRACTOR', 'INVESTOR'];
+    }
+
+    function isValidPhase(phase) {
+      return phase in ['ACQUISITION', 'DEMO', 'ROUGH_IN', 'FINISHES', 'STAGING', 'LISTED_SOLD'];
+    }
+
+    function isValidMemberList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 25 &&
+             list[0] is string;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isProjectDocMember(projectId) {
+      return request.auth.uid in get(/databases/$(database)/documents/projects/$(projectId)).data.memberUids;
+    }
+
+    function canEditProjectScope(projectId) {
+      let proj = get(/databases/$(database)/documents/projects/$(projectId)).data;
+      return request.auth.uid in proj.memberUids &&
+             proj.memberRoles[request.auth.uid] in ['OWNER', 'PARTNER', 'CONTRACTOR', 'SUBCONTRACTOR'];
+    }
+
+    function isProjectOwner(projectId) {
+      return get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.preferredRole is string && isValidRole(data.preferredRole) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProjectInvite(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 120 &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFlipProject(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.memberRoles is map &&
+             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.address is string && data.address.size() >= 1 && data.address.size() <= 200 &&
+             (!('cityStateZip' in data) || (data.cityStateZip is string && data.cityStateZip.size() <= 120)) &&
+             (!('propertySector' in data) || (data.propertySector in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             (!('projectScale' in data) || (data.projectScale in ['SINGLE_ROOM', 'WHOLE_HOME', 'MULTI_FAMILY', 'HOSPITALITY_HOTEL', 'COMMERCIAL_SUITE'])) &&
+             (!('unitCount' in data) || (data.unitCount is int && data.unitCount >= 1 && data.unitCount <= 10000)) &&
+             data.phase is string && isValidPhase(data.phase) &&
+             (!('mlsNumber' in data) || (data.mlsNumber is string && data.mlsNumber.size() <= 40)) &&
+             (!('mlsSource' in data) || (data.mlsSource is string && data.mlsSource.size() <= 60)) &&
+             (!('listPrice' in data) || (data.listPrice is number && data.listPrice >= 0)) &&
+             (!('sqft' in data) || (data.sqft is int && data.sqft >= 0 && data.sqft <= 1000000)) &&
+             (!('beds' in data) || (data.beds is number && data.beds >= 0 && data.beds <= 100)) &&
+             (!('baths' in data) || (data.baths is number && data.baths >= 0 && data.baths <= 100)) &&
+             (!('yearBuilt' in data) || (data.yearBuilt is int && data.yearBuilt >= 0 && data.yearBuilt <= 2100)) &&
+             (!('lotSqft' in data) || (data.lotSqft is int && data.lotSqft >= 0 && data.lotSqft <= 50000000)) &&
+             (!('daysOnMarket' in data) || (data.daysOnMarket is int && data.daysOnMarket >= 0 && data.daysOnMarket <= 10000)) &&
+             data.purchasePrice is number && data.purchasePrice >= 0 &&
+             (!('closingCosts' in data) || (data.closingCosts is number && data.closingCosts >= 0)) &&
+             data.rehabBudget is number && data.rehabBudget >= 0 &&
+             data.arvEstimate is number && data.arvEstimate >= 0 &&
+             data.holdingMonths is int && data.holdingMonths >= 1 && data.holdingMonths <= 120 &&
+             (!('monthlyHoldingCost' in data) || (data.monthlyHoldingCost is number && data.monthlyHoldingCost >= 0)) &&
+             (!('sellingCostPct' in data) || (data.sellingCostPct is number && data.sellingCostPct >= 0 && data.sellingCostPct <= 25)) &&
+             (!('cashInvested' in data) || (data.cashInvested is number && data.cashInvested >= 0)) &&
+             (!('financedAmount' in data) || (data.financedAmount is number && data.financedAmount >= 0)) &&
+             (!('interestRatePct' in data) || (data.interestRatePct is number && data.interestRatePct >= 0 && data.interestRatePct <= 30)) &&
+             (!('investorEmail' in data) || (data.investorEmail is string && data.investorEmail.size() <= 120)) &&
+             (!('autoReportCadence' in data) || (data.autoReportCadence in ['MANUAL', 'DAILY', 'WEEKLY', 'MILESTONE'])) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyUpdate(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorRole is string && isValidRole(data.authorRole) &&
+             isValidMemberList(data.memberUids) &&
+             data.tradeCategory is string && data.tradeCategory.size() >= 1 && data.tradeCategory.size() <= 60 &&
+             data.doneToday is string && data.doneToday.size() >= 1 && data.doneToday.size() <= 1000 &&
+             (!('plannedTomorrow' in data) || (data.plannedTomorrow is string && data.plannedTomorrow.size() <= 1000)) &&
+             (!('blocker' in data) || (data.blocker is string && data.blocker.size() <= 500)) &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 350000)) &&
+             data.laborCost is number && data.laborCost >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFlipTask(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.phase is string && isValidPhase(data.phase) &&
+             (!('assigneeName' in data) || (data.assigneeName is string && data.assigneeName.size() <= 80)) &&
+             data.assigneeRole is string && isValidRole(data.assigneeRole) &&
+             data.status in ['TODO', 'TODAY', 'TOMORROW', 'BLOCKED', 'DONE'] &&
+             (!('dueLabel' in data) || (data.dueLabel is string && data.dueLabel.size() <= 60)) &&
+             data.estimatedCost is number && data.estimatedCost >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMaterialItem(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.quantity is number && data.quantity > 0 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.status in ['NEEDED', 'ORDERED', 'DELIVERED', 'INSTALLED'] &&
+             data.amazonPrice is number && data.amazonPrice >= 0 &&
+             data.ebayPrice is number && data.ebayPrice >= 0 &&
+             data.homeDepotPrice is number && data.homeDepotPrice >= 0 &&
+             data.lowesPrice is number && data.lowesPrice >= 0 &&
+             data.selectedRetailer in ['AMAZON', 'EBAY', 'HOME_DEPOT', 'LOWES', 'ESTIMATE'] &&
+             data.actualUnitCost is number && data.actualUnitCost >= 0 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProjectPhoto(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             isValidMemberList(data.memberUids) &&
+             (!('caption' in data) || (data.caption is string && data.caption.size() <= 240)) &&
+             data.phase is string && isValidPhase(data.phase) &&
+             data.tag in ['BEFORE', 'PROGRESS', 'AFTER', 'ISSUE'] &&
+             data.imageBase64 is string && data.imageBase64.size() >= 10 && data.imageBase64.size() <= 350000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFloorPlanScan(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.ceilingHeightFt is number && data.ceilingHeightFt > 0 && data.ceilingHeightFt <= 30 &&
+             data.totalSqft is number && data.totalSqft >= 0 &&
+             data.perimeterFt is number && data.perimeterFt >= 0 &&
+             data.wallSqft is number && data.wallSqft >= 0 &&
+             data.rooms is list && data.rooms.size() <= 30 && (data.rooms.size() == 0 || data.rooms[0] is map) &&
+             (!('blueprintBase64' in data) || (data.blueprintBase64 is string && data.blueprintBase64.size() <= 350000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isVerifiedPlatformOwnerEmail() {
+      return 'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'reosbpo@gmail.com';
+    }
+
+    function isMonetizationAdmin() {
+      return isVerifiedPlatformOwnerEmail() ||
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+             (
+               exists(/databases/$(database)/documents/appConfig/monetization) &&
+               request.auth.uid in get(/databases/$(database)/documents/appConfig/monetization).data.adminUids
+             );
+    }
+
+    function isValidMonetizationConfig(data) {
+      return data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 10 && data.adminUids[0] is string &&
+             data.signUpFeeEnabled is bool &&
+             data.signUpFeeAmountUsd is number && data.signUpFeeAmountUsd >= 0 && data.signUpFeeAmountUsd <= 5000 &&
+             data.signUpFeeProductId is string && data.signUpFeeProductId.size() >= 1 && data.signUpFeeProductId.size() <= 100 &&
+             data.monthlySubscriptionEnabled is bool &&
+             data.monthlySubscriptionAmountUsd is number && data.monthlySubscriptionAmountUsd >= 0 && data.monthlySubscriptionAmountUsd <= 1000 &&
+             data.monthlySubscriptionProductId is string && data.monthlySubscriptionProductId.size() >= 1 && data.monthlySubscriptionProductId.size() <= 100 &&
+             data.requirePaymentForProfilePublish is bool &&
+             (!('billingNotes' in data) || (data.billingNotes is string && data.billingNotes.size() <= 500)) &&
+             (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 120)) &&
+             (!('investorStarterEnabled' in data) || (data.investorStarterEnabled is bool)) &&
+             (!('investorStarterMonthlyUsd' in data) || (data.investorStarterMonthlyUsd is number && data.investorStarterMonthlyUsd >= 0 && data.investorStarterMonthlyUsd <= 2000)) &&
+             (!('investorStarterProductId' in data) || (data.investorStarterProductId is string && data.investorStarterProductId.size() <= 100)) &&
+             (!('partnerCopilotEnabled' in data) || (data.partnerCopilotEnabled is bool)) &&
+             (!('partnerCopilotMonthlyUsd' in data) || (data.partnerCopilotMonthlyUsd is number && data.partnerCopilotMonthlyUsd >= 0 && data.partnerCopilotMonthlyUsd <= 5000)) &&
+             (!('partnerCopilotProductId' in data) || (data.partnerCopilotProductId is string && data.partnerCopilotProductId.size() <= 100)) &&
+             (!('managedPartnershipEnabled' in data) || (data.managedPartnershipEnabled is bool)) &&
+             (!('managedSetupRetainerUsd' in data) || (data.managedSetupRetainerUsd is number && data.managedSetupRetainerUsd >= 0 && data.managedSetupRetainerUsd <= 25000)) &&
+             (!('managedRetainerProductId' in data) || (data.managedRetainerProductId is string && data.managedRetainerProductId.size() <= 100)) &&
+             (!('managedFeePercentOfRehab' in data) || (data.managedFeePercentOfRehab is number && data.managedFeePercentOfRehab >= 0 && data.managedFeePercentOfRehab <= 40)) &&
+             (!('managedMonthlyOversightUsd' in data) || (data.managedMonthlyOversightUsd is number && data.managedMonthlyOversightUsd >= 0 && data.managedMonthlyOversightUsd <= 10000)) &&
+             (!('managedProfitSplitPct' in data) || (data.managedProfitSplitPct is number && data.managedProfitSplitPct >= 0 && data.managedProfitSplitPct <= 50)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContractorProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120 &&
+             data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 80 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.serviceArea is string && data.serviceArea.size() <= 120 &&
+             data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 80 &&
+             data.skills is list && data.skills.size() <= 25 && (data.skills.size() == 0 || data.skills[0] is string) &&
+             data.licenses is list && data.licenses.size() <= 15 && (data.licenses.size() == 0 || data.licenses[0] is map) &&
+             (!('licenseDocBase64' in data) || (data.licenseDocBase64 is string && data.licenseDocBase64.size() <= 350000)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000)) &&
+             (!('rateInfo' in data) || (data.rateInfo is string && data.rateInfo.size() <= 80)) &&
+             data.published is bool &&
+             data.billingPlanSelected in ['FREE_TIER', 'SIGNUP_ONLY', 'MONTHLY_PRO', 'SIGNUP_PLUS_MONTHLY'] &&
+             data.signUpFeePaid is bool &&
+             data.subscriptionActive is bool &&
+             (!('lastBillingTxRef' in data) || (data.lastBillingTxRef is string && data.lastBillingTxRef.size() <= 256)) &&
+             (!('cashAppTag' in data) || (data.cashAppTag is string && data.cashAppTag.size() <= 60)) &&
+             (!('venmoHandle' in data) || (data.venmoHandle is string && data.venmoHandle.size() <= 60)) &&
+             (!('paypalMeHandle' in data) || (data.paypalMeHandle is string && data.paypalMeHandle.size() <= 80)) &&
+             (!('zelleContact' in data) || (data.zelleContact is string && data.zelleContact.size() <= 120)) &&
+             (!('customPaymentUrl' in data) || (data.customPaymentUrl is string && data.customPaymentUrl.size() <= 240)) &&
+             (!('acceptedPaymentMethods' in data) || (data.acceptedPaymentMethods is list && data.acceptedPaymentMethods.size() <= 8)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContractorCustomer(data) {
+      return data.contractorUid is string && data.contractorUid == request.auth.uid &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('propertyAddress' in data) || (data.propertyAddress is string && data.propertyAddress.size() <= 200)) &&
+             (!('cityStateZip' in data) || (data.cityStateZip is string && data.cityStateZip.size() <= 120)) &&
+             (!('projectSector' in data) || (data.projectSector in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 800)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContractorEstimate(data) {
+      return data.contractorUid is string && data.contractorUid == request.auth.uid &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+             (!('propertyAddress' in data) || (data.propertyAddress is string && data.propertyAddress.size() <= 200)) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             (!('propertySector' in data) || (data.propertySector in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && (data.items[0] is map) &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             (!('taxPct' in data) || (data.taxPct is number && data.taxPct >= 0 && data.taxPct <= 30)) &&
+             (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+             (!('discountUsd' in data) || (data.discountUsd is number && data.discountUsd >= 0)) &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             (!('validUntilLabel' in data) || (data.validUntilLabel is string && data.validUntilLabel.size() <= 60)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.status in ['DRAFT', 'SENT', 'APPROVED', 'CONVERTED'] &&
+             (!('convertedInvoiceId' in data) || (data.convertedInvoiceId is string && data.convertedInvoiceId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidContractorInvoice(data) {
+      return data.contractorUid is string && data.contractorUid == request.auth.uid &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 40 &&
+             (!('sourceEstimateId' in data) || (data.sourceEstimateId is string && data.sourceEstimateId.size() <= 128)) &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+             (!('propertyAddress' in data) || (data.propertyAddress is string && data.propertyAddress.size() <= 200)) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             (!('propertySector' in data) || (data.propertySector in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && (data.items[0] is map) &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             (!('taxPct' in data) || (data.taxPct is number && data.taxPct >= 0 && data.taxPct <= 30)) &&
+             (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+             (!('discountUsd' in data) || (data.discountUsd is number && data.discountUsd >= 0)) &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.amountPaid is number && data.amountPaid >= 0 &&
+             data.balanceDue is number && data.balanceDue >= 0 &&
+             (!('dueDateLabel' in data) || (data.dueDateLabel is string && data.dueDateLabel.size() <= 60)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.status in ['UNPAID', 'PARTIAL', 'PAID', 'VOID'] &&
+             (!('cashAppTag' in data) || (data.cashAppTag is string && data.cashAppTag.size() <= 60)) &&
+             (!('venmoHandle' in data) || (data.venmoHandle is string && data.venmoHandle.size() <= 60)) &&
+             (!('paypalMeHandle' in data) || (data.paypalMeHandle is string && data.paypalMeHandle.size() <= 80)) &&
+             (!('zelleContact' in data) || (data.zelleContact is string && data.zelleContact.size() <= 120)) &&
+             (!('customPaymentUrl' in data) || (data.customPaymentUrl is string && data.customPaymentUrl.size() <= 240)) &&
+             (!('paymentNote' in data) || (data.paymentNote is string && data.paymentNote.size() <= 300)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function canContractorPublish(data) {
+      return !data.published ||
+             !exists(/databases/$(database)/documents/appConfig/monetization) ||
+             !get(/databases/$(database)/documents/appConfig/monetization).data.requirePaymentForProfilePublish ||
+             (
+               (!get(/databases/$(database)/documents/appConfig/monetization).data.signUpFeeEnabled || data.signUpFeePaid) &&
+               (!get(/databases/$(database)/documents/appConfig/monetization).data.monthlySubscriptionEnabled || data.subscriptionActive)
+             );
+    }
+
+    function isValidFinishSpec(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.category in ['PAINT', 'FLOORING', 'CABINETRY', 'COUNTERTOP', 'FIXTURES', 'LIGHTING', 'TILE', 'APPLIANCES', 'EXTERIOR'] &&
+             data.room is string && data.room.size() >= 1 && data.room.size() <= 80 &&
+             data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 80 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             (!('colorCode' in data) || (data.colorCode is string && data.colorCode.size() <= 60)) &&
+             (!('hexColor' in data) || (data.hexColor is string && data.hexColor.size() <= 16)) &&
+             (!('sheenOrFinish' in data) || (data.sheenOrFinish is string && data.sheenOrFinish.size() <= 60)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAiDesignResult(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             isValidMemberList(data.memberUids) &&
+             data.designType in ['LISTING_COPY', 'RENO_EXTERIOR', 'RENO_INTERIOR', 'VIRTUAL_STAGE_ROOM', 'VIRTUAL_STAGE_FLOORPLAN'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.promptUsed is string && data.promptUsed.size() >= 1 && data.promptUsed.size() <= 1500 &&
+             (!('generatedText' in data) || (data.generatedText is string && data.generatedText.size() <= 8000)) &&
+             (!('inputImageBase64' in data) || (data.inputImageBase64 is string && data.inputImageBase64.size() <= 350000)) &&
+             (!('outputImageBase64' in data) || (data.outputImageBase64 is string && data.outputImageBase64.size() <= 350000)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProjectEstimate(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.locationQuery is string && data.locationQuery.size() <= 160 &&
+             data.regionMultiplier is number && data.regionMultiplier >= 0.5 && data.regionMultiplier <= 3.0 &&
+             (!('propertySector' in data) || (data.propertySector in ['RESIDENTIAL', 'COMMERCIAL'])) &&
+             (!('projectScale' in data) || (data.projectScale in ['SINGLE_ROOM', 'WHOLE_HOME', 'MULTI_FAMILY', 'HOSPITALITY_HOTEL', 'COMMERCIAL_SUITE'])) &&
+             data.sqft is int && data.sqft >= 10 && data.sqft <= 1000000 &&
+             data.conditionTier in ['COSMETIC', 'STANDARD_FLIP', 'FULL_GUT', 'COMMERCIAL_TI'] &&
+             (!('aiObservedSummary' in data) || (data.aiObservedSummary is string && data.aiObservedSummary.size() <= 2000)) &&
+             (!('sourcePhotoBase64' in data) || (data.sourcePhotoBase64 is string && data.sourcePhotoBase64.size() <= 350000)) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 40 && (data.items[0] is map) &&
+             data.totalMaterialCost is number && data.totalMaterialCost >= 0 &&
+             data.totalProLaborCost is number && data.totalProLaborCost >= 0 &&
+             data.totalSelectedCost is number && data.totalSelectedCost >= 0 &&
+             (!('estimatedWeeks' in data) || (data.estimatedWeeks is int && data.estimatedWeeks >= 1 && data.estimatedWeeks <= 260)) &&
+             (!('estimatedArvUplift' in data) || (data.estimatedArvUplift is number && data.estimatedArvUplift >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccountingExpense(data) {
+      return data.projectId is string && isValidId(data.projectId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             (!('vendor' in data) || (data.vendor is string && data.vendor.size() <= 120)) &&
+             data.category in ['MATERIALS', 'LABOR', 'PERMITS', 'CLOSING', 'HOLDING', 'FINANCING', 'MANAGEMENT_FEE', 'OTHER'] &&
+             data.amount is number && data.amount >= 0 &&
+             data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 40 &&
+             (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40)) &&
+             data.taxDeductible is bool &&
+             data.paid is bool &&
+             (!('receiptBase64' in data) || (data.receiptBase64 is string && data.receiptBase64.size() <= 350000)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPartnerMembership(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.tier in ['FREE_PREVIEW', 'STARTER_ACADEMY', 'COPILOT_PARTNER', 'MANAGED_VIP'] &&
+             data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 24 &&
+             (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 40)) &&
+             (!('partnershipLinkUsed' in data) || (data.partnershipLinkUsed is string && data.partnershipLinkUsed.size() <= 400)) &&
+             data.completedJourneySteps is list && data.completedJourneySteps.size() <= 20 &&
+             data.completedLessonIds is list && data.completedLessonIds.size() <= 40 &&
+             data.active is bool &&
+             (!('playPurchaseToken' in data) || (data.playPurchaseToken is string && data.playPurchaseToken.size() <= 256)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidManagedProjectRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.projectId is string && isValidId(data.projectId) &&
+             data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 120 &&
+             (!('propertyAddress' in data) || (data.propertyAddress is string && data.propertyAddress.size() <= 200)) &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 160)) &&
+             data.rehabBudget is number && data.rehabBudget >= 0 &&
+             data.estimatedMgmtFeeUsd is number && data.estimatedMgmtFeeUsd >= 0 &&
+             data.setupRetainerUsd is number && data.setupRetainerUsd >= 0 &&
+             data.feeModel in ['PERCENT_REHAB_10', 'MONTHLY_495', 'JV_SPLIT_20'] &&
+             (!('partnershipCode' in data) || (data.partnershipCode is string && data.partnershipCode.size() <= 60)) &&
+             (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 40)) &&
+             (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 120)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             data.retainerPaid is bool &&
+             (!('billingTxRef' in data) || (data.billingTxRef is string && data.billingTxRef.size() <= 256)) &&
+             data.status in ['SUBMITTED', 'UNDER_REVIEW', 'ACTIVE_MANAGED', 'COMPLETED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. User Profiles (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredRole', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'preferredRole', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'preferredRole', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 1b. Contractor Profiles (Sign-Up, Licenses, Skills, Billing Status) ---
+    match /contractors/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        existing().published == true ||
+        isMonetizationAdmin()
+      );
+      allow list: if isSignedIn() && (existing().published == true || existing().userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'businessName', 'contactName', 'serviceArea', 'yearsExperience',
+                         'skills', 'licenses', 'published', 'billingPlanSelected', 'signUpFeePaid',
+                         'subscriptionActive', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'businessName', 'contactName', 'phone', 'email', 'serviceArea',
+                         'yearsExperience', 'skills', 'licenses', 'licenseDocBase64', 'bio',
+                         'rateInfo', 'published', 'billingPlanSelected', 'signUpFeePaid',
+                         'subscriptionActive', 'lastBillingTxRef',
+                         'cashAppTag', 'venmoHandle', 'paypalMeHandle', 'zelleContact',
+                         'customPaymentUrl', 'acceptedPaymentMethods',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidContractorProfile(incoming()) &&
+                       canContractorPublish(incoming()) &&
+                       (
+                         (!incoming().signUpFeePaid && !incoming().subscriptionActive) ||
+                         isMonetizationAdmin() ||
+                         ('lastBillingTxRef' in incoming() && incoming().lastBillingTxRef.size() >= 8)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (
+                           request.auth.uid == userId &&
+                           isValidContractorProfile(incoming()) &&
+                           canContractorPublish(incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'businessName', 'contactName', 'phone', 'email', 'serviceArea',
+                             'yearsExperience', 'skills', 'licenses', 'licenseDocBase64', 'bio',
+                             'rateInfo', 'published', 'billingPlanSelected', 'signUpFeePaid',
+                             'subscriptionActive', 'lastBillingTxRef',
+                             'cashAppTag', 'venmoHandle', 'paypalMeHandle', 'zelleContact',
+                             'customPaymentUrl', 'acceptedPaymentMethods',
+                             'updatedAt'
+                           ]) &&
+                           (
+                             (
+                               incoming().signUpFeePaid == existing().signUpFeePaid &&
+                               incoming().subscriptionActive == existing().subscriptionActive
+                             ) ||
+                             isMonetizationAdmin() ||
+                             ('lastBillingTxRef' in incoming() && incoming().lastBillingTxRef.size() >= 8)
+                           )
+                         ) ||
+                         (
+                           isMonetizationAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'published', 'signUpFeePaid', 'subscriptionActive', 'billingPlanSelected', 'lastBillingTxRef', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isMonetizationAdmin());
+
+      // --- 1b-i. Contractor Customer Contact Directory ---
+      match /customers/{customerId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(customerId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['contractorUid', 'fullName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'contractorUid', 'fullName', 'companyName', 'phone', 'email',
+                           'propertyAddress', 'cityStateZip', 'projectSector', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidContractorCustomer(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(customerId) &&
+                         request.auth.uid == userId &&
+                         incoming().contractorUid == existing().contractorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidContractorCustomer(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fullName', 'companyName', 'phone', 'email', 'propertyAddress',
+                           'cityStateZip', 'projectSector', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(customerId) && request.auth.uid == userId;
+      }
+
+      // --- 1b-ii. Contractor Client Estimates (Convertible to Invoices) ---
+      match /estimates/{estimateId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(estimateId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'contractorUid', 'customerName', 'title', 'items',
+                           'subtotal', 'totalAmount', 'status', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'contractorUid', 'customerId', 'customerName', 'customerPhone', 'customerEmail',
+                           'propertyAddress', 'title', 'propertySector', 'items', 'subtotal',
+                           'taxPct', 'taxAmount', 'discountUsd', 'totalAmount', 'validUntilLabel',
+                           'notes', 'status', 'convertedInvoiceId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidContractorEstimate(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(estimateId) &&
+                         request.auth.uid == userId &&
+                         incoming().contractorUid == existing().contractorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidContractorEstimate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'customerId', 'customerName', 'customerPhone', 'customerEmail',
+                           'propertyAddress', 'title', 'propertySector', 'items', 'subtotal',
+                           'taxPct', 'taxAmount', 'discountUsd', 'totalAmount', 'validUntilLabel',
+                           'notes', 'status', 'convertedInvoiceId', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(estimateId) && request.auth.uid == userId;
+      }
+
+      // --- 1b-iii. Contractor Invoices & Integrated Payment Links ---
+      match /invoices/{invoiceId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(invoiceId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll([
+                           'contractorUid', 'invoiceNumber', 'customerName', 'title', 'items',
+                           'subtotal', 'totalAmount', 'amountPaid', 'balanceDue', 'status',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'contractorUid', 'invoiceNumber', 'sourceEstimateId', 'customerId',
+                           'customerName', 'customerPhone', 'customerEmail', 'propertyAddress',
+                           'title', 'propertySector', 'items', 'subtotal', 'taxPct', 'taxAmount',
+                           'discountUsd', 'totalAmount', 'amountPaid', 'balanceDue', 'dueDateLabel',
+                           'notes', 'status', 'cashAppTag', 'venmoHandle', 'paypalMeHandle',
+                           'zelleContact', 'customPaymentUrl', 'paymentNote', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidContractorInvoice(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(invoiceId) &&
+                         request.auth.uid == userId &&
+                         incoming().contractorUid == existing().contractorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidContractorInvoice(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'invoiceNumber', 'sourceEstimateId', 'customerId', 'customerName',
+                           'customerPhone', 'customerEmail', 'propertyAddress', 'title',
+                           'propertySector', 'items', 'subtotal', 'taxPct', 'taxAmount',
+                           'discountUsd', 'totalAmount', 'amountPaid', 'balanceDue', 'dueDateLabel',
+                           'notes', 'status', 'cashAppTag', 'venmoHandle', 'paypalMeHandle',
+                           'zelleContact', 'customPaymentUrl', 'paymentNote', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(invoiceId) && request.auth.uid == userId;
+      }
+    }
+
+    // --- 1c. Backend Monetization & Fee Feature Toggles ---
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'monetization';
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       configId == 'monetization' &&
+                       incoming().keys().hasAll([
+                         'adminUids', 'signUpFeeEnabled', 'signUpFeeAmountUsd', 'signUpFeeProductId',
+                         'monthlySubscriptionEnabled', 'monthlySubscriptionAmountUsd', 'monthlySubscriptionProductId',
+                         'requirePaymentForProfilePublish', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'adminUids', 'signUpFeeEnabled', 'signUpFeeAmountUsd', 'signUpFeeProductId',
+                         'monthlySubscriptionEnabled', 'monthlySubscriptionAmountUsd', 'monthlySubscriptionProductId',
+                         'requirePaymentForProfilePublish', 'billingNotes', 'updatedByEmail',
+                         'investorStarterEnabled', 'investorStarterMonthlyUsd', 'investorStarterProductId',
+                         'partnerCopilotEnabled', 'partnerCopilotMonthlyUsd', 'partnerCopilotProductId',
+                         'managedPartnershipEnabled', 'managedSetupRetainerUsd', 'managedRetainerProductId',
+                         'managedFeePercentOfRehab', 'managedMonthlyOversightUsd', 'managedProfitSplitPct',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMonetizationConfig(incoming()) &&
+                       request.auth.uid in incoming().adminUids &&
+                       incoming().adminUids.size() == 1;
+
+      allow update: if isSignedIn() &&
+                       configId == 'monetization' &&
+                       isValidMonetizationConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         request.auth.uid in existing().adminUids ||
+                         isVerifiedPlatformOwnerEmail() ||
+                         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+                       ) &&
+                       existing().adminUids[0] in incoming().adminUids &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'adminUids', 'signUpFeeEnabled', 'signUpFeeAmountUsd', 'signUpFeeProductId',
+                         'monthlySubscriptionEnabled', 'monthlySubscriptionAmountUsd', 'monthlySubscriptionProductId',
+                         'requirePaymentForProfilePublish', 'billingNotes', 'updatedByEmail',
+                         'investorStarterEnabled', 'investorStarterMonthlyUsd', 'investorStarterProductId',
+                         'partnerCopilotEnabled', 'partnerCopilotMonthlyUsd', 'partnerCopilotProductId',
+                         'managedPartnershipEnabled', 'managedSetupRetainerUsd', 'managedRetainerProductId',
+                         'managedFeePercentOfRehab', 'managedMonthlyOversightUsd', 'managedProfitSplitPct',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+
+    // --- 1d. Partner Investor Memberships & Academy Progress ---
+    match /partnerMemberships/{userId} {
+      allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isVerifiedPlatformOwnerEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'tier', 'referralCode', 'completedJourneySteps',
+                         'completedLessonIds', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'tier', 'referralCode', 'referredByCode', 'partnershipLinkUsed',
+                         'completedJourneySteps', 'completedLessonIds', 'active', 'playPurchaseToken',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPartnerMembership(incoming()) &&
+                       (
+                         incoming().tier == 'FREE_PREVIEW' ||
+                         isMonetizationAdmin() ||
+                         ('playPurchaseToken' in incoming() && incoming().playPurchaseToken.size() >= 8)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPartnerMembership(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'tier', 'referredByCode', 'partnershipLinkUsed', 'completedJourneySteps',
+                         'completedLessonIds', 'active', 'playPurchaseToken', 'updatedAt'
+                       ]) &&
+                       (
+                         incoming().tier == existing().tier ||
+                         incoming().tier == 'FREE_PREVIEW' ||
+                         isMonetizationAdmin() ||
+                         ('playPurchaseToken' in incoming() && incoming().playPurchaseToken.size() >= 8)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 1e. Turnkey "We Take the Wheel" Managed Flip Requests ---
+    match /managedRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isMonetizationAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isVerifiedPlatformOwnerEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userName', 'projectId', 'projectTitle', 'rehabBudget',
+                         'estimatedMgmtFeeUsd', 'setupRetainerUsd', 'feeModel', 'retainerPaid',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userName', 'projectId', 'projectTitle', 'propertyAddress',
+                         'location', 'rehabBudget', 'estimatedMgmtFeeUsd', 'setupRetainerUsd',
+                         'feeModel', 'partnershipCode', 'contactPhone', 'contactEmail', 'notes',
+                         'retainerPaid', 'billingTxRef', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidManagedProjectRequest(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'SUBMITTED' &&
+                       (
+                         !incoming().retainerPaid ||
+                         isMonetizationAdmin() ||
+                         ('billingTxRef' in incoming() && incoming().billingTxRef.size() >= 8)
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidManagedProjectRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (
+                           existing().userId == request.auth.uid &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'feeModel', 'contactPhone', 'contactEmail', 'notes',
+                             'retainerPaid', 'billingTxRef', 'updatedAt'
+                           ]) &&
+                           (
+                             incoming().retainerPaid == existing().retainerPaid ||
+                             isMonetizationAdmin() ||
+                             ('billingTxRef' in incoming() && incoming().billingTxRef.size() >= 8)
+                           )
+                         ) ||
+                         (
+                           isMonetizationAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'estimatedMgmtFeeUsd', 'retainerPaid', 'billingTxRef', 'notes', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(requestId) && (existing().userId == request.auth.uid || isMonetizationAdmin());
+    }
+
+    // --- 2. Project Invite Codes (Direct Code Lookup Only, No Listing) ---
+    match /projectInvites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().keys().hasAll(['projectId', 'ownerId', 'projectTitle', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['projectId', 'ownerId', 'projectTitle', 'address', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidProjectInvite(incoming()) &&
+                       incoming().ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidProjectInvite(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().projectId == existing().projectId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['projectTitle', 'address', 'active', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+
+    // --- 3. Flip Projects ---
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(projectId) &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'memberUids', 'memberRoles', 'inviteCode', 'title',
+                         'address', 'phase', 'purchasePrice', 'rehabBudget', 'arvEstimate',
+                         'holdingMonths', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'memberUids', 'memberRoles', 'inviteCode', 'title',
+                         'address', 'cityStateZip', 'propertySector', 'projectScale', 'unitCount',
+                         'phase', 'mlsNumber', 'mlsSource',
+                         'listPrice', 'sqft', 'beds', 'baths', 'yearBuilt', 'lotSqft',
+                         'daysOnMarket', 'purchasePrice', 'closingCosts', 'rehabBudget',
+                         'arvEstimate', 'holdingMonths', 'monthlyHoldingCost', 'sellingCostPct',
+                         'cashInvested', 'financedAmount', 'interestRatePct',
+                         'investorEmail', 'autoReportCadence', 'notes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFlipProject(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().memberRoles.keys().hasOnly([request.auth.uid]) &&
+                       incoming().memberRoles[request.auth.uid] == 'OWNER';
+
+      // Action-Based Update: Owner/Partner Project Edit OR Invite-Verified Member Join
+      allow update: if isSignedIn() &&
+                       isValidId(projectId) &&
+                       isValidFlipProject(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner or Partner updates project details/MLS/financials/roles
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           (existing().ownerId == request.auth.uid || existing().memberRoles[request.auth.uid] == 'PARTNER') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'address', 'cityStateZip', 'propertySector', 'projectScale', 'unitCount',
+                             'phase', 'mlsNumber', 'mlsSource',
+                             'listPrice', 'sqft', 'beds', 'baths', 'yearBuilt', 'lotSqft',
+                             'daysOnMarket', 'purchasePrice', 'closingCosts', 'rehabBudget',
+                             'arvEstimate', 'holdingMonths', 'monthlyHoldingCost', 'sellingCostPct',
+                             'cashInvested', 'financedAmount', 'interestRatePct',
+                             'investorEmail', 'autoReportCadence', 'notes',
+                             'memberUids', 'memberRoles', 'updatedAt'
+                           ]) &&
+                           existing().ownerId in incoming().memberUids &&
+                           incoming().memberRoles[existing().ownerId] == 'OWNER'
+                         ) ||
+                         // Action 2: Invited Collaborator joins using active invite code
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberRoles', 'updatedAt']) &&
+                           incoming().memberRoles.keys().hasAll(existing().memberRoles.keys()) &&
+                           incoming().memberRoles.diff(existing().memberRoles).affectedKeys().hasOnly([request.auth.uid]) &&
+                           isValidJoinRole(incoming().memberRoles[request.auth.uid]) &&
+                           exists(/databases/$(database)/documents/projectInvites/$(existing().inviteCode)) &&
+                           get(/databases/$(database)/documents/projectInvites/$(existing().inviteCode)).data.active == true &&
+                           get(/databases/$(database)/documents/projectInvites/$(existing().inviteCode)).data.projectId == projectId
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      // --- 3a. Daily Progress Updates (Today / Tomorrow) ---
+      match /updates/{updateId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(updateId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(updateId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'authorName', 'authorRole', 'memberUids',
+                           'tradeCategory', 'doneToday', 'laborCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'authorName', 'authorRole', 'memberUids',
+                           'tradeCategory', 'doneToday', 'plannedTomorrow', 'blocker',
+                           'photoBase64', 'laborCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDailyUpdate(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         isProjectDocMember(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(updateId) &&
+                         isValidDailyUpdate(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             (existing().authorId == request.auth.uid || isProjectOwner(projectId)) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'tradeCategory', 'doneToday', 'plannedTomorrow', 'blocker',
+                               'photoBase64', 'laborCost', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(updateId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3b. Flip Tasks ---
+      match /tasks/{taskId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(taskId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(taskId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'title', 'phase',
+                           'assigneeRole', 'status', 'estimatedCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'title', 'phase',
+                           'assigneeName', 'assigneeRole', 'status', 'dueLabel',
+                           'estimatedCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFlipTask(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(taskId) &&
+                         isValidFlipTask(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'phase', 'assigneeName', 'assigneeRole', 'status',
+                               'dueLabel', 'estimatedCost', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(taskId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3c. Materials List & Retailer Pricing ---
+      match /materials/{materialId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(materialId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(materialId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'name', 'category', 'quantity',
+                           'unit', 'status', 'amazonPrice', 'ebayPrice', 'homeDepotPrice', 'lowesPrice',
+                           'selectedRetailer', 'actualUnitCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'name', 'category', 'quantity',
+                           'unit', 'status', 'amazonPrice', 'ebayPrice', 'homeDepotPrice', 'lowesPrice',
+                           'selectedRetailer', 'actualUnitCost', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMaterialItem(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(materialId) &&
+                         isValidMaterialItem(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'category', 'quantity', 'unit', 'status',
+                               'amazonPrice', 'ebayPrice', 'homeDepotPrice', 'lowesPrice',
+                               'selectedRetailer', 'actualUnitCost', 'notes', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(materialId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3d. Progress Photos ---
+      match /photos/{photoId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(photoId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(photoId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'authorName', 'memberUids', 'phase', 'tag',
+                           'imageBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'authorName', 'memberUids', 'caption', 'phase', 'tag',
+                           'imageBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProjectPhoto(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         isProjectDocMember(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(photoId) &&
+                         isValidProjectPhoto(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             (existing().authorId == request.auth.uid || isProjectOwner(projectId)) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'phase', 'tag', 'updatedAt'])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(photoId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3e. Floor Plan Scans ---
+      match /floorPlans/{planId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(planId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(planId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'name', 'ceilingHeightFt',
+                           'totalSqft', 'perimeterFt', 'wallSqft', 'rooms', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'name', 'ceilingHeightFt',
+                           'totalSqft', 'perimeterFt', 'wallSqft', 'rooms', 'blueprintBase64',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFloorPlanScan(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(planId) &&
+                         isValidFloorPlanScan(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'name', 'ceilingHeightFt', 'totalSqft', 'perimeterFt', 'wallSqft',
+                               'rooms', 'blueprintBase64', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(planId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3f. Saved Paint Colors & Finishes ---
+      match /finishes/{finishId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(finishId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(finishId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'category', 'room',
+                           'brand', 'productName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'category', 'room',
+                           'brand', 'productName', 'colorCode', 'hexColor', 'sheenOrFinish',
+                           'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidFinishSpec(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(finishId) &&
+                         isValidFinishSpec(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'category', 'room', 'brand', 'productName', 'colorCode',
+                               'hexColor', 'sheenOrFinish', 'notes', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(finishId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3g. AI Listing Write-ups, Renovation Previews & Virtual Staging ---
+      match /aiDesigns/{designId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(designId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(designId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'authorName', 'memberUids', 'designType',
+                           'title', 'promptUsed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'authorName', 'memberUids', 'designType',
+                           'title', 'promptUsed', 'generatedText', 'inputImageBase64',
+                           'outputImageBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAiDesignResult(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(designId) &&
+                         isValidAiDesignResult(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'promptUsed', 'generatedText', 'outputImageBase64', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(designId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3h. Location & Photo Project Estimates (DIY vs Pro Labor) ---
+      match /estimates/{estimateId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(estimateId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(estimateId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'title', 'locationQuery',
+                           'regionMultiplier', 'sqft', 'conditionTier', 'items',
+                           'totalMaterialCost', 'totalProLaborCost', 'totalSelectedCost', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'title', 'locationQuery',
+                           'regionMultiplier', 'propertySector', 'projectScale', 'sqft', 'conditionTier',
+                           'aiObservedSummary', 'sourcePhotoBase64', 'items', 'totalMaterialCost',
+                           'totalProLaborCost', 'totalSelectedCost', 'estimatedWeeks', 'estimatedArvUplift',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProjectEstimate(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(estimateId) &&
+                         isValidProjectEstimate(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'locationQuery', 'regionMultiplier', 'sqft', 'conditionTier',
+                               'items', 'totalMaterialCost', 'totalProLaborCost', 'totalSelectedCost',
+                               'estimatedWeeks', 'estimatedArvUplift', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(estimateId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+
+      // --- 3i. Project Accounting Ledger & Expenses ---
+      match /expenses/{expenseId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(expenseId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll([
+                           'projectId', 'authorId', 'memberUids', 'title', 'category',
+                           'amount', 'dateLabel', 'taxDeductible', 'paid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'projectId', 'authorId', 'memberUids', 'title', 'vendor', 'category',
+                           'amount', 'dateLabel', 'paymentMethod', 'taxDeductible', 'paid',
+                           'receiptBase64', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAccountingExpense(incoming()) &&
+                         incoming().projectId == projectId &&
+                         incoming().authorId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/projects/$(projectId)) &&
+                         canEditProjectScope(projectId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(projectId) &&
+                         isValidId(expenseId) &&
+                         isValidAccountingExpense(incoming()) &&
+                         incoming().projectId == existing().projectId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             canEditProjectScope(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'title', 'vendor', 'category', 'amount', 'dateLabel',
+                               'paymentMethod', 'taxDeductible', 'paid', 'receiptBase64', 'notes', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             isProjectDocMember(projectId) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                             request.auth.uid in incoming().memberUids &&
+                             incoming().memberUids.hasAll(existing().memberUids)
+                           )
+                         );
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(expenseId) &&
+                         (existing().authorId == request.auth.uid || isProjectOwner(projectId));
+      }
+    }
+  }
+}

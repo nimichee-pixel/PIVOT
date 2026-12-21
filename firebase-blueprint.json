@@ -1,0 +1,636 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and preferred flip team role.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "preferredRole": {
+          "type": "string",
+          "enum": ["OWNER", "PARTNER", "CONTRACTOR", "SUBCONTRACTOR", "INVESTOR"]
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "preferredRole", "createdAt", "updatedAt"]
+    },
+    "ProjectInvite": {
+      "title": "ProjectInvite",
+      "description": "Invite code lookup entry mapping a short code to a FlipProject.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "projectTitle": { "type": "string" },
+        "address": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "ownerId", "projectTitle", "active", "createdAt", "updatedAt"]
+    },
+    "FlipProject": {
+      "title": "FlipProject",
+      "description": "House flip project with MLS property metrics, financial inputs, investor reporting settings, and team membership.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberRoles": { "type": "object" },
+        "inviteCode": { "type": "string" },
+        "title": { "type": "string" },
+        "address": { "type": "string" },
+        "cityStateZip": { "type": "string" },
+        "propertySector": {
+          "type": "string",
+          "enum": ["RESIDENTIAL", "COMMERCIAL"]
+        },
+        "projectScale": {
+          "type": "string",
+          "enum": ["SINGLE_ROOM", "WHOLE_HOME", "MULTI_FAMILY", "HOSPITALITY_HOTEL", "COMMERCIAL_SUITE"]
+        },
+        "unitCount": { "type": "integer" },
+        "phase": {
+          "type": "string",
+          "enum": ["ACQUISITION", "DEMO", "ROUGH_IN", "FINISHES", "STAGING", "LISTED_SOLD"]
+        },
+        "mlsNumber": { "type": "string" },
+        "mlsSource": { "type": "string" },
+        "listPrice": { "type": "number" },
+        "sqft": { "type": "integer" },
+        "beds": { "type": "number" },
+        "baths": { "type": "number" },
+        "yearBuilt": { "type": "integer" },
+        "lotSqft": { "type": "integer" },
+        "daysOnMarket": { "type": "integer" },
+        "purchasePrice": { "type": "number" },
+        "closingCosts": { "type": "number" },
+        "rehabBudget": { "type": "number" },
+        "arvEstimate": { "type": "number" },
+        "holdingMonths": { "type": "integer" },
+        "monthlyHoldingCost": { "type": "number" },
+        "sellingCostPct": { "type": "number" },
+        "cashInvested": { "type": "number" },
+        "financedAmount": { "type": "number" },
+        "interestRatePct": { "type": "number" },
+        "investorEmail": { "type": "string" },
+        "autoReportCadence": {
+          "type": "string",
+          "enum": ["MANUAL", "DAILY", "WEEKLY", "MILESTONE"]
+        },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "memberUids", "memberRoles", "inviteCode", "title", "address",
+        "phase", "purchasePrice", "rehabBudget", "arvEstimate", "holdingMonths",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "DailyUpdate": {
+      "title": "DailyUpdate",
+      "description": "Team progress update logging what was done today and planned for tomorrow.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "tradeCategory": { "type": "string" },
+        "doneToday": { "type": "string" },
+        "plannedTomorrow": { "type": "string" },
+        "blocker": { "type": "string" },
+        "photoBase64": { "type": "string" },
+        "laborCost": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "authorName", "authorRole", "memberUids",
+        "tradeCategory", "doneToday", "laborCost", "createdAt", "updatedAt"
+      ]
+    },
+    "FlipTask": {
+      "title": "FlipTask",
+      "description": "Renovation task assigned across flip phases and today/tomorrow schedule.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "phase": {
+          "type": "string",
+          "enum": ["ACQUISITION", "DEMO", "ROUGH_IN", "FINISHES", "STAGING", "LISTED_SOLD"]
+        },
+        "assigneeName": { "type": "string" },
+        "assigneeRole": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["TODO", "TODAY", "TOMORROW", "BLOCKED", "DONE"]
+        },
+        "dueLabel": { "type": "string" },
+        "estimatedCost": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "title", "phase",
+        "assigneeRole", "status", "estimatedCost", "createdAt", "updatedAt"
+      ]
+    },
+    "MaterialItem": {
+      "title": "MaterialItem",
+      "description": "Material line item with multi-retailer pricing comparison (Amazon, eBay, Home Depot, Lowe's).",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["NEEDED", "ORDERED", "DELIVERED", "INSTALLED"]
+        },
+        "amazonPrice": { "type": "number" },
+        "ebayPrice": { "type": "number" },
+        "homeDepotPrice": { "type": "number" },
+        "lowesPrice": { "type": "number" },
+        "selectedRetailer": {
+          "type": "string",
+          "enum": ["AMAZON", "EBAY", "HOME_DEPOT", "LOWES", "ESTIMATE"]
+        },
+        "actualUnitCost": { "type": "number" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "name", "category", "quantity",
+        "unit", "status", "amazonPrice", "ebayPrice", "homeDepotPrice", "lowesPrice",
+        "selectedRetailer", "actualUnitCost", "createdAt", "updatedAt"
+      ]
+    },
+    "ProjectPhoto": {
+      "title": "ProjectPhoto",
+      "description": "Compressed project progress photo synced to team members and investors.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "caption": { "type": "string" },
+        "phase": { "type": "string" },
+        "tag": {
+          "type": "string",
+          "enum": ["BEFORE", "PROGRESS", "AFTER", "ISSUE"]
+        },
+        "imageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "authorName", "memberUids", "phase", "tag",
+        "imageBase64", "createdAt", "updatedAt"
+      ]
+    },
+    "FloorPlanScan": {
+      "title": "FloorPlanScan",
+      "description": "Scanned or measured floor plan level with room dimensions and optional blueprint edge-scan image.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "ceilingHeightFt": { "type": "number" },
+        "totalSqft": { "type": "number" },
+        "perimeterFt": { "type": "number" },
+        "wallSqft": { "type": "number" },
+        "rooms": { "type": "array" },
+        "blueprintBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "name", "ceilingHeightFt",
+        "totalSqft", "perimeterFt", "wallSqft", "rooms", "createdAt", "updatedAt"
+      ]
+    },
+    "ContractorProfile": {
+      "title": "ContractorProfile",
+      "description": "Contractor registration profile with licenses, work skills, uploaded license scan, and billing status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "contactName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "serviceArea": { "type": "string" },
+        "yearsExperience": { "type": "integer" },
+        "skills": { "type": "array" },
+        "licenses": { "type": "array" },
+        "licenseDocBase64": { "type": "string" },
+        "bio": { "type": "string" },
+        "rateInfo": { "type": "string" },
+        "published": { "type": "boolean" },
+        "billingPlanSelected": {
+          "type": "string",
+          "enum": ["FREE_TIER", "SIGNUP_ONLY", "MONTHLY_PRO", "SIGNUP_PLUS_MONTHLY"]
+        },
+        "signUpFeePaid": { "type": "boolean" },
+        "subscriptionActive": { "type": "boolean" },
+        "lastBillingTxRef": { "type": "string" },
+        "cashAppTag": { "type": "string" },
+        "venmoHandle": { "type": "string" },
+        "paypalMeHandle": { "type": "string" },
+        "zelleContact": { "type": "string" },
+        "customPaymentUrl": { "type": "string" },
+        "acceptedPaymentMethods": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "businessName", "contactName", "serviceArea", "yearsExperience",
+        "skills", "licenses", "published", "billingPlanSelected", "signUpFeePaid",
+        "subscriptionActive", "createdAt", "updatedAt"
+      ]
+    },
+    "MonetizationConfig": {
+      "title": "MonetizationConfig",
+      "description": "Backend feature toggles and pricing controls for contractor sign-up fees and monthly subscriptions.",
+      "type": "object",
+      "properties": {
+        "adminUids": { "type": "array" },
+        "signUpFeeEnabled": { "type": "boolean" },
+        "signUpFeeAmountUsd": { "type": "number" },
+        "signUpFeeProductId": { "type": "string" },
+        "monthlySubscriptionEnabled": { "type": "boolean" },
+        "monthlySubscriptionAmountUsd": { "type": "number" },
+        "monthlySubscriptionProductId": { "type": "string" },
+        "requirePaymentForProfilePublish": { "type": "boolean" },
+        "billingNotes": { "type": "string" },
+        "updatedByEmail": { "type": "string" },
+        "investorStarterEnabled": { "type": "boolean" },
+        "investorStarterMonthlyUsd": { "type": "number" },
+        "investorStarterProductId": { "type": "string" },
+        "partnerCopilotEnabled": { "type": "boolean" },
+        "partnerCopilotMonthlyUsd": { "type": "number" },
+        "partnerCopilotProductId": { "type": "string" },
+        "managedPartnershipEnabled": { "type": "boolean" },
+        "managedSetupRetainerUsd": { "type": "number" },
+        "managedRetainerProductId": { "type": "string" },
+        "managedFeePercentOfRehab": { "type": "number" },
+        "managedMonthlyOversightUsd": { "type": "number" },
+        "managedProfitSplitPct": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adminUids", "signUpFeeEnabled", "signUpFeeAmountUsd", "signUpFeeProductId",
+        "monthlySubscriptionEnabled", "monthlySubscriptionAmountUsd", "monthlySubscriptionProductId",
+        "requirePaymentForProfilePublish", "createdAt", "updatedAt"
+      ]
+    },
+    "FinishSpec": {
+      "title": "FinishSpec",
+      "description": "Saved paint color or property finish specification for buyer or renter handoff.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "category": {
+          "type": "string",
+          "enum": ["PAINT", "FLOORING", "CABINETRY", "COUNTERTOP", "FIXTURES", "LIGHTING", "TILE", "APPLIANCES", "EXTERIOR"]
+        },
+        "room": { "type": "string" },
+        "brand": { "type": "string" },
+        "productName": { "type": "string" },
+        "colorCode": { "type": "string" },
+        "hexColor": { "type": "string" },
+        "sheenOrFinish": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "category", "room",
+        "brand", "productName", "createdAt", "updatedAt"
+      ]
+    },
+    "AiDesignResult": {
+      "title": "AiDesignResult",
+      "description": "AI-generated MLS listing write-up, before/after renovation preview, or virtually staged room/floor plan.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "designType": {
+          "type": "string",
+          "enum": ["LISTING_COPY", "RENO_EXTERIOR", "RENO_INTERIOR", "VIRTUAL_STAGE_ROOM", "VIRTUAL_STAGE_FLOORPLAN"]
+        },
+        "title": { "type": "string" },
+        "promptUsed": { "type": "string" },
+        "generatedText": { "type": "string" },
+        "inputImageBase64": { "type": "string" },
+        "outputImageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "authorName", "memberUids", "designType",
+        "title", "promptUsed", "createdAt", "updatedAt"
+      ]
+    },
+    "ProjectEstimate": {
+      "title": "ProjectEstimate",
+      "description": "Location- and photo-aware renovation estimate with trade materials, pro labor, and DIY savings toggles.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "locationQuery": { "type": "string" },
+        "regionMultiplier": { "type": "number" },
+        "propertySector": { "type": "string", "enum": ["RESIDENTIAL", "COMMERCIAL"] },
+        "projectScale": { "type": "string", "enum": ["SINGLE_ROOM", "WHOLE_HOME", "MULTI_FAMILY", "HOSPITALITY_HOTEL", "COMMERCIAL_SUITE"] },
+        "sqft": { "type": "integer" },
+        "conditionTier": { "type": "string", "enum": ["COSMETIC", "STANDARD_FLIP", "FULL_GUT", "COMMERCIAL_TI"] },
+        "aiObservedSummary": { "type": "string" },
+        "sourcePhotoBase64": { "type": "string" },
+        "items": { "type": "array" },
+        "totalMaterialCost": { "type": "number" },
+        "totalProLaborCost": { "type": "number" },
+        "totalSelectedCost": { "type": "number" },
+        "estimatedWeeks": { "type": "integer" },
+        "estimatedArvUplift": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "title", "locationQuery",
+        "regionMultiplier", "sqft", "conditionTier", "items",
+        "totalMaterialCost", "totalProLaborCost", "totalSelectedCost", "createdAt", "updatedAt"
+      ]
+    },
+    "AccountingExpense": {
+      "title": "AccountingExpense",
+      "description": "Project accounting ledger transaction with category, vendor, payment method, and receipt photo.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "vendor": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["MATERIALS", "LABOR", "PERMITS", "CLOSING", "HOLDING", "FINANCING", "MANAGEMENT_FEE", "OTHER"]
+        },
+        "amount": { "type": "number" },
+        "dateLabel": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "taxDeductible": { "type": "boolean" },
+        "paid": { "type": "boolean" },
+        "receiptBase64": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "projectId", "authorId", "memberUids", "title", "category",
+        "amount", "dateLabel", "taxDeductible", "paid", "createdAt", "updatedAt"
+      ]
+    },
+    "PartnerMembership": {
+      "title": "PartnerMembership",
+      "description": "Investor subscription tier, partnership referral code, guided pipeline progress, and completed AI video lessons.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tier": { "type": "string", "enum": ["FREE_PREVIEW", "STARTER_ACADEMY", "COPILOT_PARTNER", "MANAGED_VIP"] },
+        "referralCode": { "type": "string" },
+        "referredByCode": { "type": "string" },
+        "partnershipLinkUsed": { "type": "string" },
+        "completedJourneySteps": { "type": "array" },
+        "completedLessonIds": { "type": "array" },
+        "active": { "type": "boolean" },
+        "playPurchaseToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "tier", "referralCode", "completedJourneySteps",
+        "completedLessonIds", "active", "createdAt", "updatedAt"
+      ]
+    },
+    "ManagedProjectRequest": {
+      "title": "ManagedProjectRequest",
+      "description": "Turnkey 'We Take the Wheel' project management intake and fee agreement submitted via partnership link.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectTitle": { "type": "string" },
+        "propertyAddress": { "type": "string" },
+        "location": { "type": "string" },
+        "rehabBudget": { "type": "number" },
+        "estimatedMgmtFeeUsd": { "type": "number" },
+        "setupRetainerUsd": { "type": "number" },
+        "feeModel": { "type": "string", "enum": ["PERCENT_REHAB_10", "MONTHLY_495", "JV_SPLIT_20"] },
+        "partnershipCode": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "notes": { "type": "string" },
+        "retainerPaid": { "type": "boolean" },
+        "billingTxRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "ACTIVE_MANAGED", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "userName", "projectId", "projectTitle", "rehabBudget",
+        "estimatedMgmtFeeUsd", "setupRetainerUsd", "feeModel", "retainerPaid",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ContractorCustomer": {
+      "title": "ContractorCustomer",
+      "description": "Contractor client contact directory record with phone, email, property address, and notes.",
+      "type": "object",
+      "properties": {
+        "contractorUid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "companyName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "propertyAddress": { "type": "string" },
+        "cityStateZip": { "type": "string" },
+        "projectSector": { "type": "string", "enum": ["RESIDENTIAL", "COMMERCIAL"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contractorUid", "fullName", "createdAt", "updatedAt"]
+    },
+    "ContractorEstimate": {
+      "title": "ContractorEstimate",
+      "description": "Itemized contractor client estimate convertible into a client invoice.",
+      "type": "object",
+      "properties": {
+        "contractorUid": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "propertyAddress": { "type": "string" },
+        "title": { "type": "string" },
+        "propertySector": { "type": "string", "enum": ["RESIDENTIAL", "COMMERCIAL"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxPct": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "discountUsd": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "validUntilLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "SENT", "APPROVED", "CONVERTED"] },
+        "convertedInvoiceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contractorUid", "customerName", "title", "items", "subtotal", "totalAmount", "status", "createdAt", "updatedAt"]
+    },
+    "ContractorInvoice": {
+      "title": "ContractorInvoice",
+      "description": "Contractor client invoice with Cash App, Venmo, PayPal, Zelle, and custom payment links.",
+      "type": "object",
+      "properties": {
+        "contractorUid": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "sourceEstimateId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "propertyAddress": { "type": "string" },
+        "title": { "type": "string" },
+        "propertySector": { "type": "string", "enum": ["RESIDENTIAL", "COMMERCIAL"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxPct": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "discountUsd": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "dueDateLabel": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["UNPAID", "PARTIAL", "PAID", "VOID"] },
+        "cashAppTag": { "type": "string" },
+        "venmoHandle": { "type": "string" },
+        "paypalMeHandle": { "type": "string" },
+        "zelleContact": { "type": "string" },
+        "customPaymentUrl": { "type": "string" },
+        "paymentNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contractorUid", "invoiceNumber", "customerName", "title", "items", "subtotal", "totalAmount", "amountPaid", "balanceDue", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document isolated to the authenticated user."
+    },
+    "/contractors/{userId}": {
+      "schema": { "$ref": "#/entities/ContractorProfile" },
+      "description": "Contractor sign-up profile with licenses, skills, payment platforms, and subscription state."
+    },
+    "/contractors/{userId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/ContractorCustomer" },
+      "description": "Contractor's customer contact records."
+    },
+    "/contractors/{userId}/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/ContractorEstimate" },
+      "description": "Contractor's client estimates convertible into invoices."
+    },
+    "/contractors/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/ContractorInvoice" },
+      "description": "Contractor's client invoices with integrated Cash App / Venmo / PayPal / Zelle links."
+    },
+    "/partnerMemberships/{userId}": {
+      "schema": { "$ref": "#/entities/PartnerMembership" },
+      "description": "Investor subscription tier, partnership link referral metadata, and tutorial/step progress."
+    },
+    "/managedRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ManagedProjectRequest" },
+      "description": "Turnkey managed project handover requests with fee structure selection."
+    },
+    "/appConfig/monetization": {
+      "schema": { "$ref": "#/entities/MonetizationConfig" },
+      "description": "Backend on/off toggles and pricing controls for contractor fees, investor subscriptions, and managed flips."
+    },
+    "/projectInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/ProjectInvite" },
+      "description": "Direct invite-code lookup document for joining shared flip projects."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/FlipProject" },
+      "description": "Shared house flip project document scoped to memberUids."
+    },
+    "/projects/{projectId}/updates/{updateId}": {
+      "schema": { "$ref": "#/entities/DailyUpdate" },
+      "description": "Daily progress updates (done today / planned tomorrow) for a flip project."
+    },
+    "/projects/{projectId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/FlipTask" },
+      "description": "Phase tasks and contractor assignments for a flip project."
+    },
+    "/projects/{projectId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/MaterialItem" },
+      "description": "Materials takeoff and retailer price comparison items for a flip project."
+    },
+    "/projects/{projectId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/ProjectPhoto" },
+      "description": "Progress photos shared across the flip project team and investors."
+    },
+    "/projects/{projectId}/floorPlans/{planId}": {
+      "schema": { "$ref": "#/entities/FloorPlanScan" },
+      "description": "Floor plan scans and room measurements for a flip project."
+    },
+    "/projects/{projectId}/finishes/{finishId}": {
+      "schema": { "$ref": "#/entities/FinishSpec" },
+      "description": "Saved paint colors and finish specs to send to property buyers or renters."
+    },
+    "/projects/{projectId}/aiDesigns/{designId}": {
+      "schema": { "$ref": "#/entities/AiDesignResult" },
+      "description": "Saved AI listing write-ups, renovation previews, and virtual staging outputs."
+    },
+    "/projects/{projectId}/estimates/{estimateId}": {
+      "schema": { "$ref": "#/entities/ProjectEstimate" },
+      "description": "Location- and photo-based project estimates with DIY vs pro labor selections."
+    },
+    "/projects/{projectId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/AccountingExpense" },
+      "description": "Project accounting ledger expenses and receipts."
+    }
+  }
+}
+

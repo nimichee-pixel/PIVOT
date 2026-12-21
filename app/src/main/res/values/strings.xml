@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">PIVOT</string>
+    <string name="app_tagline">Property Inspection Valuation Order Tool</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="tab_overview">Projects</string>
+    <string name="tab_progress">Build</string>
+    <string name="tab_materials">Materials</string>
+    <string name="tab_ai_studio">AI &amp; Scan</string>
+    <string name="tab_scanner">Floor Plan</string>
+    <string name="tab_finance">Finance</string>
+    <string name="contractor_hub">Contractor Suite</string>
+    <string name="partner_hub">Partner Hub</string>
+    <string name="finishes_title">Paint &amp; Finishes</string>
+    <string name="estimator_title">Estimator</string>
+    <string name="accounting_title">Accounting</string>
+    <string name="notification_channel_id">fliptrack_project_updates</string>
+    <string name="notification_channel_name">Project Status Updates</string>
+    <string name="notification_channel_desc">Real-time alerts when contractors, partners, or investors post progress, materials, or floor plan updates.</string>
+    <string name="new_project">New Project</string>
+    <string name="join_project">Join by Code</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+</resources>
