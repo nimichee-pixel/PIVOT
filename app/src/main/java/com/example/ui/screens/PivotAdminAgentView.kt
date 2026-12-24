@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,7 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PivotOrder
@@ -21,6 +25,11 @@ import com.example.ui.PivotSessionState
 @Composable
 fun AdminAiAgentView(
     state: PivotSessionState,
+    initialAssistantMode: String = "Draft Email",
+    initialAssistantPrompt: String = "",
+    onConsumeInitialPrompt: () -> Unit = {},
+    onAskArt: (taskType: String, promptText: String) -> Unit,
+    onClearArt: () -> Unit,
     onRunFullPipeline: (orderId: String, mlsOverride: String) -> Unit,
     onPullMls: (orderId: String, mlsOverride: String) -> Unit,
     onDraftReport: (orderId: String) -> Unit,
@@ -30,6 +39,19 @@ fun AdminAiAgentView(
     onToggleAutoAccept: (orderId: String) -> Unit,
     onDismissMessages: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    var selectedMode by remember { mutableStateOf(initialAssistantMode) }
+    var promptInput by remember { mutableStateOf(initialAssistantPrompt) }
+    var copiedNotice by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialAssistantPrompt, initialAssistantMode) {
+        if (initialAssistantPrompt.isNotBlank()) {
+            selectedMode = initialAssistantMode
+            promptInput = initialAssistantPrompt
+            onConsumeInitialPrompt()
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -74,6 +96,139 @@ fun AdminAiAgentView(
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val modes = listOf("Draft Email", "Edit Text", "Pricing Copy", "Ops Help")
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth().testTag("art_assistant_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Ask Art", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy)
+                        Text("Emails • Editing • Pricing • Ops", style = MaterialTheme.typography.labelSmall, color = PivotSlateGray)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        modes.forEach { mode ->
+                            FilterChip(
+                                selected = selectedMode == mode,
+                                onClick = { selectedMode = mode },
+                                label = { Text(mode, maxLines = 1) },
+                                modifier = Modifier.testTag("art_mode_${mode.lowercase().replace(' ', '_')}")
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = promptInput,
+                        onValueChange = { promptInput = it },
+                        label = { Text("Tell Art what you need...") },
+                        placeholder = {
+                            Text(
+                                when (selectedMode) {
+                                    "Draft Email" -> "Write a welcome email for a new brokerage signing up on the Starter plan"
+                                    "Edit Text" -> "Polish this announcement for clarity and tone..."
+                                    "Pricing Copy" -> "Suggest short, compelling benefits for the Pro plan"
+                                    else -> "Help plan runner dispatch for a busy Friday"
+                                }
+                            )
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().testTag("art_prompt_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                copiedNotice = false
+                                onAskArt(selectedMode, promptInput)
+                            },
+                            enabled = !state.assistantBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                            modifier = Modifier.weight(1f).testTag("art_ask_button")
+                        ) {
+                            if (state.assistantBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Writing...", maxLines = 1)
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Ask Art", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        if (promptInput.isNotBlank() || state.assistantReply.isNotBlank() || state.assistantError != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    promptInput = ""
+                                    copiedNotice = false
+                                    onClearArt()
+                                },
+                                enabled = !state.assistantBusy,
+                                modifier = Modifier.testTag("art_clear_button")
+                            ) {
+                                Text("Clear", maxLines = 1)
+                            }
+                        }
+                    }
+
+                    if (state.assistantError != null) {
+                        Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = state.assistantError,
+                                color = Color(0xFF991B1B),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    if (state.assistantReply.isNotBlank()) {
+                        Surface(color = PivotLightBg1, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Art's Draft", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                                    TextButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(state.assistantReply))
+                                            copiedNotice = true
+                                        },
+                                        modifier = Modifier.testTag("art_copy_button")
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Art draft", tint = PivotNavy, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (copiedNotice) "Copied" else "Copy", color = PivotNavy, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    text = state.assistantReply,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.DarkGray
+                                )
+                            }
                         }
                     }
                 }

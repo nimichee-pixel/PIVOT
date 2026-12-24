@@ -168,3 +168,85 @@ data class PivotLoginResult(
     val routeToken: String = "",
     val boardUrl: String = ""
 )
+
+@Keep
+data class PivotPlanTier(
+    val id: String,
+    val name: String,
+    val monthlyPrice: Int,
+    val orderRangeLabel: String,
+    val maxOrders: Int,
+    val benefits: List<String>
+)
+
+@Keep
+data class PayPerOrderPlan(
+    val bpoRate: Int = 8,
+    val pcrRate: Int = 3,
+    val lockDays: Int = 30,
+    val benefits: List<String> = listOf(
+        "No monthly subscription required",
+        "Flat rate per interior/exterior BPO and PCR order",
+        "Full order routing, photo capture & vendor vault access",
+        "Locked in for 30 days once selected"
+    )
+)
+
+fun defaultPivotPlanTiers(): List<PivotPlanTier> = listOf(
+    PivotPlanTier(
+        id = "starter_79",
+        name = "Starter",
+        monthlyPrice = 79,
+        orderRangeLabel = "Up to 50 orders/mo",
+        maxOrders = 50,
+        benefits = listOf(
+            "Automated vendor portal watching & order routing",
+            "In-app Photo App & GPS route optimization",
+            "Secure Credential Vault & MLS ID integration",
+            "Choice of Review First or Auto BPO Processing",
+            "Auto-adjusts up if you exceed 50 orders"
+        )
+    ),
+    PivotPlanTier(
+        id = "prime_149",
+        name = "Prime",
+        monthlyPrice = 149,
+        orderRangeLabel = "51–100 orders/mo",
+        maxOrders = 100,
+        benefits = listOf(
+            "Everything in Starter",
+            "Priority order routing across multiple ZIP territories",
+            "Automated BPO & PCR preparation with QC checks",
+            "Post-submission QC monitoring & resubmission handling",
+            "Auto-adjusts up on busy months or down on slow months"
+        )
+    ),
+    PivotPlanTier(
+        id = "pro_219",
+        name = "Pro",
+        monthlyPrice = 219,
+        orderRangeLabel = "101–175 orders/mo",
+        maxOrders = 175,
+        benefits = listOf(
+            "Everything in Prime",
+            "High-volume order queue & faster turnaround tracking",
+            "Multi-vendor rules (GroundWorks, Class Valuation & more)",
+            "Photo runner dispatch & territory assignments",
+            "Auto-adjusts up on busy months or down on slow months"
+        )
+    ),
+    PivotPlanTier(
+        id = "executive_350",
+        name = "Executive",
+        monthlyPrice = 350,
+        orderRangeLabel = "176–300 orders/mo",
+        maxOrders = 300,
+        benefits = listOf(
+            "Everything in Pro",
+            "Brokerage-scale team & multi-agent order capacity",
+            "Dedicated operations support & priority QC review",
+            "Comprehensive valuation order history & reporting",
+            "Flexible tier adjustment during slower months"
+        )
+    )
+)

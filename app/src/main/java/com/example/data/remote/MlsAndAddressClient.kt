@@ -69,6 +69,36 @@ data class MlsPullResult(
     val daysOnMarket: Long
 )
 
+@JsonClass(generateAdapter = true)
+data class ResoMemberOdataResponse(
+    @Json(name = "value") val value: List<ResoMemberRecord>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ResoMemberRecord(
+    @Json(name = "MemberMlsId") val memberMlsId: String? = null,
+    @Json(name = "MemberFirstName") val firstName: String? = null,
+    @Json(name = "MemberLastName") val lastName: String? = null,
+    @Json(name = "OfficeName") val officeName: String? = null,
+    @Json(name = "MemberDirectPhone") val directPhone: String? = null,
+    @Json(name = "MemberPreferredPhone") val preferredPhone: String? = null,
+    @Json(name = "MemberEmail") val email: String? = null,
+    @Json(name = "MemberAddress1") val address1: String? = null,
+    @Json(name = "MemberCity") val city: String? = null,
+    @Json(name = "MemberStateOrProvince") val stateOrProvince: String? = null,
+    @Json(name = "MemberPostalCode") val postalCode: String? = null
+)
+
+data class MlsMemberPullResult(
+    val mlsId: String,
+    val firstName: String,
+    val lastName: String,
+    val brokerage: String,
+    val phone: String,
+    val email: String,
+    val address: String
+)
+
 interface PropertyNetworkApi {
     @GET("search")
     suspend fun searchAddress(
@@ -83,6 +113,12 @@ interface PropertyNetworkApi {
         @Url fullUrl: String,
         @Header("Authorization") bearerAuth: String
     ): ResoOdataResponse
+
+    @GET
+    suspend fun fetchResoMember(
+        @Url fullUrl: String,
+        @Header("Authorization") bearerAuth: String
+    ): ResoMemberOdataResponse
 }
 
 class MlsAndAddressClient {
@@ -132,7 +168,8 @@ class MlsAndAddressClient {
         require(bearerToken.isNotBlank()) { "Enter your RESO MLS Bearer token." }
         require(cleanMls.isNotBlank()) { "Enter an MLS Listing ID." }
 
-        val encodedFilter = Uri.encode("ListingId eq '$cleanMls'")
+        val odataMls = cleanMls.replace("'", "''")
+        val encodedFilter = Uri.encode("ListingId eq '$odataMls'")
         val url = "$cleanBase/Property?\$filter=$encodedFilter&\$top=1"
         val authHeader = if (bearerToken.startsWith("Bearer ", ignoreCase = true)) {
             bearerToken.trim()
@@ -164,6 +201,47 @@ class MlsAndAddressClient {
             yearBuilt = (record.yearBuilt ?: 0).toLong(),
             lotSqft = (record.lotSizeSqft ?: 0.0).toLong(),
             daysOnMarket = (record.daysOnMarket ?: 0).toLong()
+        )
+    }
+
+    suspend fun lookupMemberFromResoMls(
+        endpointBaseUrl: String,
+        bearerToken: String,
+        memberMlsId: String
+    ): Result<MlsMemberPullResult> = runCatching {
+        val cleanBase = endpointBaseUrl.trim().trimEnd('/')
+        val cleanId = memberMlsId.trim()
+        require(cleanBase.startsWith("https://")) { "RESO MLS endpoint must start with https://" }
+        require(bearerToken.isNotBlank()) { "Load MLS API credentials first to auto-fill from MLS." }
+        require(cleanId.isNotBlank()) { "Enter your MLS ID #." }
+
+        val odataId = cleanId.replace("'", "''")
+        val encodedFilter = Uri.encode("MemberMlsId eq '$odataId'")
+        val url = "$cleanBase/Member?\$filter=$encodedFilter&\$top=1"
+        val authHeader = if (bearerToken.startsWith("Bearer ", ignoreCase = true)) {
+            bearerToken.trim()
+        } else {
+            "Bearer ${bearerToken.trim()}"
+        }
+        val response = api.fetchResoMember(url, authHeader)
+        val record = response.value?.firstOrNull()
+            ?: error("No MLS member record found for ID $cleanId. Please enter your details manually.")
+        val address = listOfNotNull(
+            record.address1?.takeIf { it.isNotBlank() },
+            record.city?.takeIf { it.isNotBlank() },
+            listOfNotNull(
+                record.stateOrProvince?.takeIf { it.isNotBlank() },
+                record.postalCode?.takeIf { it.isNotBlank() }
+            ).joinToString(" ").takeIf { it.isNotBlank() }
+        ).joinToString(", ")
+        MlsMemberPullResult(
+            mlsId = record.memberMlsId ?: cleanId,
+            firstName = record.firstName.orEmpty(),
+            lastName = record.lastName.orEmpty(),
+            brokerage = record.officeName.orEmpty(),
+            phone = record.preferredPhone.orEmpty().ifBlank { record.directPhone.orEmpty() },
+            email = record.email.orEmpty(),
+            address = address
         )
     }
 

@@ -14,11 +14,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.OperationsLogEntry
+import com.example.data.model.PayPerOrderPlan
 import com.example.data.model.PivotInvite
+import com.example.data.model.PivotPlanTier
 import com.example.data.model.PivotRunnerProfile
+import com.example.data.model.VendorCredential
 import com.example.ui.PivotSessionViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -33,6 +37,10 @@ fun PivotAdminScreen(
     var showInviteRunnerDialog by remember { mutableStateOf(false) }
     var showAddCompRealtorDialog by remember { mutableStateOf(false) }
     var showNewOrderDialog by remember { mutableStateOf(false) }
+    var showVendorRulesDialog by remember { mutableStateOf(false) }
+    var showPricingEditorDialog by remember { mutableStateOf(false) }
+    var artInitialMode by remember { mutableStateOf("Draft Email") }
+    var artInitialPrompt by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -98,13 +106,21 @@ fun PivotAdminScreen(
                     AdminTab.OPERATIONS -> AdminOperationsView(
                         serverOnline = state.serverOnline,
                         serverStatusText = state.serverStatusText,
+                        vendorCount = state.vendorCredentials.size,
                         logs = state.activityLogs,
                         onInviteRunner = { showInviteRunnerDialog = true },
                         onAddCompRealtor = { showAddCompRealtorDialog = true },
-                        onNewOrder = { showNewOrderDialog = true }
+                        onNewOrder = { showNewOrderDialog = true },
+                        onOpenVendorRules = { showVendorRulesDialog = true },
+                        onOpenPricingEditor = { showPricingEditorDialog = true }
                     )
                     AdminTab.AI_AGENT -> AdminAiAgentView(
                         state = state,
+                        initialAssistantMode = artInitialMode,
+                        initialAssistantPrompt = artInitialPrompt,
+                        onConsumeInitialPrompt = { artInitialPrompt = "" },
+                        onAskArt = { taskType, prompt -> sessionViewModel.askArtAssistant(taskType, prompt) },
+                        onClearArt = { sessionViewModel.clearArtAssistant() },
                         onRunFullPipeline = { orderId, mlsOverride -> sessionViewModel.runFullAgentPipeline(orderId, mlsOverride) },
                         onPullMls = { orderId, mlsOverride -> sessionViewModel.pullMlsDataForOrder(orderId, mlsOverride) },
                         onDraftReport = { orderId -> sessionViewModel.draftReportForOrder(orderId) },
@@ -336,6 +352,391 @@ fun PivotAdminScreen(
             }
         )
     }
+
+    if (showVendorRulesDialog) {
+        AdminVendorRulesDialog(
+            vendors = state.vendorCredentials,
+            onSaveVendor = { portalName, username, password, minFee, zips ->
+                sessionViewModel.saveAdminVendorRule(portalName, username, password, minFee, zips)
+            },
+            onDismiss = { showVendorRulesDialog = false }
+        )
+    }
+
+    if (showPricingEditorDialog) {
+        AdminPricingEditorDialog(
+            tiers = state.planTiers,
+            payPerOrderPlan = state.payPerOrderPlan,
+            onSaveTier = { updated -> sessionViewModel.updatePlanTier(updated) },
+            onSavePayPerOrder = { updated -> sessionViewModel.updatePayPerOrderPlan(updated) },
+            onDraftWithArt = { promptText ->
+                showPricingEditorDialog = false
+                artInitialMode = "Pricing Copy"
+                artInitialPrompt = promptText
+                selectedTab = AdminTab.AI_AGENT
+            },
+            onDismiss = { showPricingEditorDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun AdminPricingEditorDialog(
+    tiers: List<PivotPlanTier>,
+    payPerOrderPlan: PayPerOrderPlan,
+    onSaveTier: (PivotPlanTier) -> Unit,
+    onSavePayPerOrder: (PayPerOrderPlan) -> Unit,
+    onDraftWithArt: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editingId by remember { mutableStateOf(tiers.firstOrNull()?.id ?: "pay_per_order") }
+    val selectedTier = tiers.firstOrNull { it.id == editingId }
+
+    var tierName by remember(editingId) { mutableStateOf(selectedTier?.name.orEmpty()) }
+    var tierPrice by remember(editingId) { mutableStateOf(selectedTier?.monthlyPrice?.toString().orEmpty()) }
+    var tierRange by remember(editingId) { mutableStateOf(selectedTier?.orderRangeLabel.orEmpty()) }
+    var tierMaxOrders by remember(editingId) { mutableStateOf(selectedTier?.maxOrders?.toString().orEmpty()) }
+    var tierBenefits by remember(editingId) { mutableStateOf(selectedTier?.benefits?.joinToString("\n").orEmpty()) }
+
+    var bpoRate by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.bpoRate.toString()) }
+    var pcrRate by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.pcrRate.toString()) }
+    var lockDays by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.lockDays.toString()) }
+    var ppoBenefits by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.benefits.joinToString("\n")) }
+    var savedBanner by remember(editingId) { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        containerColor = Color.White,
+        titleContentColor = PivotNavy,
+        textContentColor = PivotNavy,
+        onDismissRequest = onDismiss,
+        title = { Text("Plans & Pricing Editor", fontWeight = FontWeight.Bold) },
+        text = {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)
+            ) {
+                item {
+                    Text(
+                        text = "Select a plan below to edit pricing, order limits, and benefits shown in Sign Up.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PivotSlateGray
+                    )
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tiers.chunked(2).forEach { rowTiers ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowTiers.forEach { tier ->
+                                    FilterChip(
+                                        selected = editingId == tier.id,
+                                        onClick = { editingId = tier.id },
+                                        label = { Text("${tier.name} $${tier.monthlyPrice}", maxLines = 1) },
+                                        modifier = Modifier.weight(1f).testTag("edit_plan_chip_${tier.id}")
+                                    )
+                                }
+                            }
+                        }
+                        FilterChip(
+                            selected = editingId == "pay_per_order",
+                            onClick = { editingId = "pay_per_order" },
+                            label = { Text("Pay Per Order ($${payPerOrderPlan.bpoRate} BPO / $${payPerOrderPlan.pcrRate} PCR)", maxLines = 1) },
+                            modifier = Modifier.fillMaxWidth().testTag("edit_plan_chip_pay_per_order")
+                        )
+                    }
+                }
+
+                if (editingId != "pay_per_order" && selectedTier != null) {
+                    item {
+                        OutlinedTextField(value = tierName, onValueChange = { tierName = it }, label = { Text("Plan Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = tierPrice,
+                                onValueChange = { tierPrice = it.filter(Char::isDigit) },
+                                label = { Text("Price ($/mo)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = tierMaxOrders,
+                                onValueChange = { tierMaxOrders = it.filter(Char::isDigit) },
+                                label = { Text("Max Orders") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    item {
+                        OutlinedTextField(value = tierRange, onValueChange = { tierRange = it }, label = { Text("Order Range Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = tierBenefits,
+                            onValueChange = { tierBenefits = it },
+                            label = { Text("Benefits (one per line)") },
+                            minLines = 4,
+                            maxLines = 8,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = bpoRate,
+                                onValueChange = { bpoRate = it.filter(Char::isDigit) },
+                                label = { Text("BPO ($)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = pcrRate,
+                                onValueChange = { pcrRate = it.filter(Char::isDigit) },
+                                label = { Text("PCR ($)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = lockDays,
+                                onValueChange = { lockDays = it.filter(Char::isDigit) },
+                                label = { Text("Lock Days") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = ppoBenefits,
+                            onValueChange = { ppoBenefits = it },
+                            label = { Text("Benefits (one per line)") },
+                            minLines = 4,
+                            maxLines = 8,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                item {
+                    TextButton(
+                        onClick = {
+                            val prompt = if (editingId == "pay_per_order") {
+                                "Rewrite crisp, compelling bullet benefits for PIVOT's Pay Per Order plan ($${bpoRate.ifBlank { "8" }} per interior/exterior BPO, $${pcrRate.ifBlank { "3" }} per PCR, ${lockDays.ifBlank { "30" }}-day lock-in)."
+                            } else {
+                                "Rewrite crisp, compelling bullet benefits for PIVOT's $tierName monthly plan ($${tierPrice}/mo, $tierRange, auto-adjusts up or down based on volume)."
+                            }
+                            onDraftWithArt(prompt)
+                        },
+                        modifier = Modifier.testTag("pricing_draft_with_art_button")
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Draft benefits with Art", color = Color(0xFF059669), fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (savedBanner != null) {
+                    item {
+                        Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(savedBanner.orEmpty(), color = Color(0xFF065F46), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (editingId == "pay_per_order") {
+                        val updated = PayPerOrderPlan(
+                            bpoRate = bpoRate.toIntOrNull() ?: payPerOrderPlan.bpoRate,
+                            pcrRate = pcrRate.toIntOrNull() ?: payPerOrderPlan.pcrRate,
+                            lockDays = lockDays.toIntOrNull() ?: payPerOrderPlan.lockDays,
+                            benefits = ppoBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
+                        )
+                        onSavePayPerOrder(updated)
+                        savedBanner = "Saved Pay-Per-Order pricing."
+                    } else if (selectedTier != null) {
+                        val updated = selectedTier.copy(
+                            name = tierName.trim().ifBlank { selectedTier.name },
+                            monthlyPrice = tierPrice.toIntOrNull() ?: selectedTier.monthlyPrice,
+                            orderRangeLabel = tierRange.trim().ifBlank { selectedTier.orderRangeLabel },
+                            maxOrders = tierMaxOrders.toIntOrNull() ?: selectedTier.maxOrders,
+                            benefits = tierBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
+                        )
+                        onSaveTier(updated)
+                        savedBanner = "Saved ${updated.name} tier."
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                modifier = Modifier.testTag("save_pricing_plan_button")
+            ) {
+                Text("Save Plan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = Color.Gray) }
+        }
+    )
+}
+
+@Composable
+private fun AdminVendorRulesDialog(
+    vendors: List<VendorCredential>,
+    onSaveVendor: (portalName: String, username: String, password: String, minFee: Double?, zipFilters: List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var portalName by remember { mutableStateOf("groundworks") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var minFeeInput by remember { mutableStateOf("65") }
+    var zipFiltersInput by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        containerColor = Color.White,
+        titleContentColor = PivotNavy,
+        textContentColor = PivotNavy,
+        onDismissRequest = onDismiss,
+        title = { Text("Vendor Rules", fontWeight = FontWeight.Bold) },
+        text = {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)
+            ) {
+                if (vendors.isNotEmpty()) {
+                    item {
+                        Text("Active Portals (tap to edit)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                    }
+                    items(vendors, key = { it.id }) { vc ->
+                        Surface(
+                            color = PivotLightBg2,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(vc.vendorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy)
+                                    Text("User: ${vc.username.ifBlank { "Not set" }}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                                    val feeLabel = if (vc.minFee > 0) "Min $${"%.0f".format(vc.minFee)}" else "No min fee"
+                                    val zipLabel = if (vc.zipFilters.isNotEmpty()) vc.zipFilters.joinToString(", ") else "All ZIPs"
+                                    Text("$feeLabel • $zipLabel", style = MaterialTheme.typography.labelSmall, color = PivotSlateGray)
+                                }
+                                TextButton(onClick = {
+                                    portalName = vc.vendorName.lowercase().replace(" valuation", "").replace(' ', '_')
+                                        .let { if (it == "groundworks") "groundworks" else if (it.startsWith("class")) "class_valuation" else it }
+                                    username = vc.username
+                                    password = ""
+                                    minFeeInput = if (vc.minFee > 0) "%.0f".format(vc.minFee) else ""
+                                    zipFiltersInput = vc.zipFilters.joinToString(", ")
+                                    validationError = null
+                                }) {
+                                    Text("Edit", color = PivotNavy, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    item { HorizontalDivider(color = PivotBorderGray.copy(alpha = 0.4f)) }
+                }
+
+                item {
+                    Text("Add or Update Rule", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = portalName == "groundworks",
+                            onClick = { portalName = "groundworks" },
+                            label = { Text("GroundWorks", maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = portalName == "class_valuation",
+                            onClick = { portalName = "class_valuation" },
+                            label = { Text("Class Val", maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        value = portalName,
+                        onValueChange = { portalName = it },
+                        label = { Text("Portal Key *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("vendor_portal_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Portal Username *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("vendor_username_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password (leave blank to keep existing)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("vendor_password_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = minFeeInput,
+                        onValueChange = { minFeeInput = it },
+                        label = { Text("Minimum Fee ($)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("vendor_min_fee_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = zipFiltersInput,
+                        onValueChange = { zipFiltersInput = it },
+                        label = { Text("ZIP Filters (comma-separated)") },
+                        placeholder = { Text("20901, 20910") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("vendor_zips_input")
+                    )
+                }
+                if (validationError != null) {
+                    item {
+                        Text(validationError.orEmpty(), color = Color(0xFF991B1B), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (portalName.isBlank() || username.isBlank()) {
+                        validationError = "Enter both portal key and username."
+                    } else {
+                        val zips = zipFiltersInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        onSaveVendor(portalName, username, password, minFeeInput.toDoubleOrNull(), zips)
+                        password = ""
+                        validationError = null
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                modifier = Modifier.testTag("save_admin_vendor_button")
+            ) { Text("Save Rule") }
+        },
+        dismissButton = {
+            TextButton(onClick = { password = ""; onDismiss() }) { Text("Close", color = Color.Gray) }
+        }
+    )
 }
 
 enum class AdminTab(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -349,10 +750,13 @@ enum class AdminTab(val label: String, val icon: androidx.compose.ui.graphics.ve
 fun AdminOperationsView(
     serverOnline: Boolean?,
     serverStatusText: String,
+    vendorCount: Int,
     logs: List<OperationsLogEntry>,
     onInviteRunner: () -> Unit,
     onAddCompRealtor: () -> Unit,
-    onNewOrder: () -> Unit
+    onNewOrder: () -> Unit,
+    onOpenVendorRules: () -> Unit,
+    onOpenPricingEditor: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -418,22 +822,44 @@ fun AdminOperationsView(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Recent Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
-                OutlinedButton(
-                    onClick = onNewOrder,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("admin_new_order_button")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New Order", maxLines = 1)
+                    OutlinedButton(
+                        onClick = onOpenVendorRules,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("admin_vendor_rules_button")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Vendor Rules ($vendorCount)", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onNewOrder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("admin_new_order_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New Order", maxLines = 1)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onOpenPricingEditor,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_pricing_editor_button")
+                ) {
+                    Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Plans & Pricing", maxLines = 1)
                 }
             }
+        }
+
+        item {
+            Text("Recent Activity", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
         }
 
         if (logs.isEmpty()) {

@@ -1,10 +1,18 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -330,6 +338,50 @@ enum class InspectorTab(val label: String, val icon: androidx.compose.ui.graphic
     PAYMENTS("CRM & Billing", Icons.Default.Payments)
 }
 
+@SuppressLint("MissingPermission")
+private fun readCurrentLocation(
+    context: android.content.Context,
+    onResult: (Location?) -> Unit
+) {
+    val lm = context.getSystemService(LocationManager::class.java)
+    if (lm == null) {
+        onResult(null)
+        return
+    }
+    val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (!hasFine && !hasCoarse) {
+        onResult(null)
+        return
+    }
+
+    val bestLastKnown = listOfNotNull(
+        if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null,
+        if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) else null,
+        lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+    ).maxByOrNull { it.time }
+
+    if (bestLastKnown != null && (System.currentTimeMillis() - bestLastKnown.time) < 5 * 60_000L) {
+        onResult(bestLastKnown)
+        return
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val provider = when {
+            hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> null
+        }
+        if (provider != null) {
+            lm.getCurrentLocation(provider, CancellationSignal(), context.mainExecutor) { loc ->
+                onResult(loc ?: bestLastKnown)
+            }
+            return
+        }
+    }
+    onResult(bestLastKnown)
+}
+
 @Composable
 private fun RouteOptimizerDialog(
     stops: List<PivotRouteStop>,
@@ -341,6 +393,36 @@ private fun RouteOptimizerDialog(
     val context = LocalContext.current
     var latInput by remember { mutableStateOf("38.9907") }
     var lngInput by remember { mutableStateOf("-77.0261") }
+    var gpsStatus by remember { mutableStateOf<String?>(null) }
+    var isFetchingGps by remember { mutableStateOf(false) }
+
+    val triggerGpsRead = {
+        isFetchingGps = true
+        gpsStatus = "Getting device location..."
+        readCurrentLocation(context) { loc ->
+            isFetchingGps = false
+            if (loc != null) {
+                latInput = "%.5f".format(loc.latitude)
+                lngInput = "%.5f".format(loc.longitude)
+                gpsStatus = "GPS location loaded."
+                onComputeRoute(loc.latitude, loc.longitude)
+            } else {
+                gpsStatus = "No GPS fix available. Turn on Location or enter coordinates manually."
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            triggerGpsRead()
+        } else {
+            gpsStatus = "Location permission denied. Enter coordinates manually to optimize."
+        }
+    }
 
     AlertDialog(
         containerColor = Color.White,
@@ -349,7 +431,43 @@ private fun RouteOptimizerDialog(
         onDismissRequest = onDismiss,
         title = { Text("Orders & Router", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 420.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 440.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (hasFine || hasCoarse) {
+                            triggerGpsRead()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    enabled = !isFetchingGps && !isLoading,
+                    modifier = Modifier.fillMaxWidth().testTag("use_my_gps_button")
+                ) {
+                    if (isFetchingGps) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = PivotNavy)
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp), tint = PivotNavy)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (isFetchingGps) "Finding GPS..." else "Use My GPS", color = PivotNavy, fontWeight = FontWeight.Bold)
+                }
+
+                if (gpsStatus != null) {
+                    Text(
+                        text = gpsStatus.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (gpsStatus!!.contains("loaded", ignoreCase = true)) Color(0xFF065F46) else PivotSlateGray
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = latInput, onValueChange = { latInput = it }, label = { Text("Start Lat") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = lngInput, onValueChange = { lngInput = it }, label = { Text("Start Lng") }, singleLine = true, modifier = Modifier.weight(1f))

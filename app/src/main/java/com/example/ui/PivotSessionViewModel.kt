@@ -5,14 +5,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.MlsAccessCredential
 import com.example.data.model.OperationsLogEntry
+import com.example.data.model.PayPerOrderPlan
 import com.example.data.model.PivotInvite
 import com.example.data.model.PivotLoginResult
 import com.example.data.model.PivotOrder
 import com.example.data.model.PivotOrderStatus
+import com.example.data.model.PivotPlanTier
 import com.example.data.model.PivotRouteStop
 import com.example.data.model.PivotRunnerProfile
 import com.example.data.model.VendorCredential
+import com.example.data.model.defaultPivotPlanTiers
 import com.example.data.remote.MlsAndAddressClient
+import com.example.data.remote.MlsMemberPullResult
 import com.example.data.remote.PivotApiClient
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -90,7 +94,14 @@ data class PivotSessionState(
     val agentBusyAction: String? = null,
     val agentStreamingText: String = "",
     val agentErrorMessage: String? = null,
-    val agentStatusMessage: String? = null
+    val agentStatusMessage: String? = null,
+    val planTiers: List<PivotPlanTier> = defaultPivotPlanTiers(),
+    val payPerOrderPlan: PayPerOrderPlan = PayPerOrderPlan(),
+    val isLookingUpMlsMember: Boolean = false,
+    val mlsLookupMessage: String? = null,
+    val assistantBusy: Boolean = false,
+    val assistantReply: String = "",
+    val assistantError: String? = null
 )
 
 class PivotSessionViewModel(
@@ -210,6 +221,120 @@ class PivotSessionViewModel(
         _state.value = _state.value.copy(agentErrorMessage = null, agentStatusMessage = null)
     }
 
+    fun clearMlsLookupMessage() {
+        _state.value = _state.value.copy(mlsLookupMessage = null)
+    }
+
+    fun clearArtAssistant() {
+        _state.value = _state.value.copy(assistantReply = "", assistantError = null)
+    }
+
+    fun updatePlanTier(updated: PivotPlanTier) {
+        _state.value = _state.value.copy(
+            planTiers = _state.value.planTiers.map { if (it.id == updated.id) updated else it }
+        )
+        prependLog("Pricing Updated", "Updated ${updated.name} tier to $${updated.monthlyPrice}/mo (${updated.orderRangeLabel}).")
+    }
+
+    fun updatePayPerOrderPlan(updated: PayPerOrderPlan) {
+        _state.value = _state.value.copy(payPerOrderPlan = updated)
+        prependLog("Pricing Updated", "Updated Pay-Per-Order to $${updated.bpoRate} BPO / $${updated.pcrRate} PCR (${updated.lockDays}-day lock).")
+    }
+
+    fun lookupMlsMemberForSignup(
+        mlsId: String,
+        onFound: (MlsMemberPullResult) -> Unit
+    ) {
+        val cleanId = mlsId.trim()
+        if (cleanId.isBlank()) {
+            _state.value = _state.value.copy(mlsLookupMessage = "Enter your MLS ID # first.")
+            return
+        }
+        val mlsCred = _state.value.mlsCredential
+        if (!mlsCred.isConfigured) {
+            _state.value = _state.value.copy(
+                mlsLookupMessage = "MLS directory isn't connected yet. Please fill in your details below — every field is editable."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isLookingUpMlsMember = true, mlsLookupMessage = null)
+            try {
+                mlsClient.lookupMemberFromResoMls(
+                    endpointBaseUrl = mlsCred.resoEndpointUrl,
+                    bearerToken = mlsCred.bearerToken,
+                    memberMlsId = cleanId
+                ).fold(
+                    onSuccess = { member ->
+                        _state.value = _state.value.copy(
+                            mlsLookupMessage = "Found MLS profile for #${member.mlsId}. Review or edit any field below."
+                        )
+                        onFound(member)
+                    },
+                    onFailure = { err ->
+                        _state.value = _state.value.copy(
+                            mlsLookupMessage = err.localizedMessage
+                                ?: "Could not auto-fill from MLS. Please type your details below."
+                        )
+                    }
+                )
+            } finally {
+                _state.value = _state.value.copy(isLookingUpMlsMember = false)
+            }
+        }
+    }
+
+    fun askArtAssistant(taskType: String, promptText: String) {
+        val cleanPrompt = promptText.trim()
+        if (cleanPrompt.isBlank()) {
+            _state.value = _state.value.copy(assistantError = "Enter a request for Art first.")
+            return
+        }
+        if (_state.value.assistantBusy) return
+        val tiersSummary = _state.value.planTiers.joinToString("; ") {
+            "${it.name}: $${it.monthlyPrice}/mo (${it.orderRangeLabel})"
+        }
+        val payPerOrder = _state.value.payPerOrderPlan
+        val fullPrompt = """
+            You are Art, the PIVOT Admin operations assistant.
+            Task mode: $taskType
+            Current PIVOT Pricing Reference:
+            - Monthly Plans (auto-adjust up if exceeded or down on slow months): $tiersSummary
+            - Pay-Per-Order: $${payPerOrder.bpoRate} per BPO (interior/exterior), $${payPerOrder.pcrRate} per PCR, locked in for ${payPerOrder.lockDays} days once selected.
+
+            Admin request:
+            $cleanPrompt
+
+            Respond clearly, concisely, and ready to copy/paste. Do not invent facts, addresses, or client data not provided.
+        """.trimIndent()
+
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                assistantBusy = true,
+                assistantReply = "",
+                assistantError = null
+            )
+            try {
+                val reply = streamWithFallback(fullPrompt) { partial ->
+                    _state.value = _state.value.copy(assistantReply = partial)
+                }
+                if (reply.isBlank()) {
+                    _state.value = _state.value.copy(assistantError = "Art returned an empty response. Try again.")
+                } else {
+                    prependLog("Art • $taskType", "Completed request: ${cleanPrompt.take(80)}")
+                }
+            } catch (e: TimeoutCancellationException) {
+                _state.value = _state.value.copy(assistantError = "Art timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(assistantError = e.localizedMessage ?: "Art could not complete that request.")
+            } finally {
+                _state.value = _state.value.copy(assistantBusy = false)
+            }
+        }
+    }
+
     fun checkServerHealth() {
         viewModelScope.launch {
             val result = apiClient.checkHealth()
@@ -295,29 +420,55 @@ class PivotSessionViewModel(
     }
 
     fun signUpWithServer(
-        businessName: String,
+        firstName: String,
+        lastName: String,
+        brokerage: String,
+        phone: String,
         email: String,
+        address: String,
+        mlsId: String,
         planTier: String,
         promoCode: String,
         onComplete: () -> Unit
     ) {
-        if (businessName.isBlank() || email.isBlank()) {
-            _state.value = _state.value.copy(authErrorMessage = "Enter business name and email.")
+        val cleanMlsId = mlsId.trim()
+        val cleanFirst = firstName.trim()
+        val cleanLast = lastName.trim()
+        val cleanBrokerage = brokerage.trim()
+        val cleanEmail = email.trim()
+        val cleanPhone = phone.trim()
+        val cleanAddress = address.trim()
+
+        if (cleanMlsId.isBlank() || cleanFirst.isBlank() || cleanLast.isBlank() || cleanBrokerage.isBlank() || cleanEmail.isBlank()) {
+            _state.value = _state.value.copy(
+                authErrorMessage = "Enter MLS ID #, first name, last name, brokerage, and email."
+            )
             return
         }
+        val displayFullName = "$cleanFirst $cleanLast".trim()
         viewModelScope.launch {
             _state.value = _state.value.copy(isAuthBusy = true, authErrorMessage = null)
             try {
-                apiClient.signup(businessName, email, planTier, promoCode).fold(
+                apiClient.signup(cleanBrokerage, cleanEmail, planTier, promoCode).fold(
                     onSuccess = { res ->
                         _state.value = _state.value.copy(
                             currentUserEmail = res.email,
-                            currentUserName = businessName.trim(),
+                            currentUserName = displayFullName,
                             currentUserRole = "realtor",
                             tenantId = res.tenantId,
+                            mlsCredential = _state.value.mlsCredential.copy(
+                                boardName = "MLS ID: $cleanMlsId",
+                                lastSyncedStatus = "MLS ID recorded at sign up"
+                            ),
                             syncStatusMessage = "Account created (${res.planTier})."
                         )
-                        prependLog("Signup", "New Realtor tenant created for ${res.email} (${res.planTier}).")
+                        val extra = buildList {
+                            add("MLS ID: $cleanMlsId")
+                            if (cleanPhone.isNotBlank()) add("Phone: $cleanPhone")
+                            if (cleanAddress.isNotBlank()) add("Address: $cleanAddress")
+                            add("Plan: ${res.planTier}")
+                        }.joinToString(" • ")
+                        prependLog("Signup", "New account for $displayFullName ($cleanBrokerage, ${res.email}) — $extra")
                         onComplete()
                         refreshRealtorWorkspace()
                     },
