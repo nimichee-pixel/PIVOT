@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,8 +17,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.ui.PivotSessionViewModel
 
 val PivotNavy = Color(0xFF14213D)
 val PivotSlateGray = Color(0xFF475569)
@@ -27,10 +29,12 @@ val PivotLightBg2 = Color(0xFFE8F0F8)
 
 @Composable
 fun PivotLandingScreen(
+    sessionViewModel: PivotSessionViewModel,
     onOpenRealtorNina: () -> Unit,
     onOpenRunner: () -> Unit,
     onOpenAdmin: () -> Unit
 ) {
+    val state by sessionViewModel.state.collectAsStateWithLifecycle()
     var showLoginModal by remember { mutableStateOf(false) }
     var showSignupModal by remember { mutableStateOf(false) }
 
@@ -47,7 +51,6 @@ fun PivotLandingScreen(
             val isTabletOrDesktop = maxWidth >= 600.dp
             val imageRes = if (isTabletOrDesktop) R.drawable.landing_desktop else R.drawable.landing_mobile
 
-            // Full-screen background image with ContentScale.Crop (object-cover)
             Image(
                 painter = painterResource(id = imageRes),
                 contentDescription = "PIVOT Landing Artwork",
@@ -55,9 +58,7 @@ fun PivotLandingScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Interactive Button Overlays
             if (isTabletOrDesktop) {
-                // Desktop: Login at top-[4%] right-[11.5%] w-[8.5%] h-[6%] -> opens Login Modal
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -65,11 +66,13 @@ fun PivotLandingScreen(
                         .width(maxWidth * 0.085f)
                         .height(maxHeight * 0.06f)
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { showLoginModal = true }
+                        .clickable {
+                            sessionViewModel.clearMessages()
+                            showLoginModal = true
+                        }
                         .testTag("login_pill_button")
                 )
 
-                // Desktop: Admin at top-[4%] right-[2%] w-[8.5%] h-[6%] -> opens Admin Hub
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -81,7 +84,6 @@ fun PivotLandingScreen(
                         .testTag("admin_pill_button")
                 )
             } else {
-                // Mobile: Login at bottom-[3.2%] left-[8%] w-[40%] h-[6.5%] -> opens Login Modal
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -89,11 +91,13 @@ fun PivotLandingScreen(
                         .width(maxWidth * 0.40f)
                         .height(maxHeight * 0.065f)
                         .clip(RoundedCornerShape(28.dp))
-                        .clickable { showLoginModal = true }
+                        .clickable {
+                            sessionViewModel.clearMessages()
+                            showLoginModal = true
+                        }
                         .testTag("mobile_login_button")
                 )
 
-                // Mobile: Admin at bottom-[3.2%] right-[8%] w-[40%] h-[6.5%] -> opens Admin Hub
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -108,45 +112,70 @@ fun PivotLandingScreen(
         }
     }
 
-    // Clean, Real-World Login Modal
     if (showLoginModal) {
-        var emailInput by remember { mutableStateOf("nina@reosbpo.com") }
-        var passwordInput by remember { mutableStateOf("••••••••••••") }
+        var emailInput by remember { mutableStateOf(state.currentUserEmail) }
 
         AlertDialog(
             containerColor = Color.White,
             titleContentColor = PivotNavy,
             textContentColor = PivotSlateGray,
-            onDismissRequest = { showLoginModal = false },
+            onDismissRequest = { if (!state.isAuthBusy) showLoginModal = false },
             title = { Text("Sign In to PIVOT", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(
+                        color = when (state.serverOnline) {
+                            true -> Color(0xFFD1FAE5)
+                            false -> Color(0xFFFEE2E2)
+                            null -> PivotLightBg2
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = state.serverStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when (state.serverOnline) {
+                                true -> Color(0xFF065F46)
+                                false -> Color(0xFF991B1B)
+                                null -> PivotNavy
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
                     OutlinedTextField(
                         value = emailInput,
                         onValueChange = { emailInput = it },
                         label = { Text("Email Address", color = PivotSlateGray, fontWeight = FontWeight.Medium) },
+                        singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = PivotNavy, unfocusedTextColor = PivotNavy,
                             focusedLabelColor = PivotNavy, unfocusedLabelColor = PivotSlateGray,
                             cursorColor = PivotNavy, focusedContainerColor = Color.White, unfocusedContainerColor = Color.White
                         ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = passwordInput,
-                        onValueChange = { passwordInput = it },
-                        label = { Text("Password", color = PivotSlateGray, fontWeight = FontWeight.Medium) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = PivotNavy, unfocusedTextColor = PivotNavy,
-                            focusedLabelColor = PivotNavy, unfocusedLabelColor = PivotSlateGray,
-                            cursorColor = PivotNavy, focusedContainerColor = Color.White, unfocusedContainerColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("login_email_input")
                     )
 
-                    Spacer(Modifier.height(4.dp))
+                    if (state.authErrorMessage != null) {
+                        Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = state.authErrorMessage.orEmpty(),
+                                color = Color(0xFF991B1B),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
                     TextButton(
-                        onClick = { showLoginModal = false; showSignupModal = true },
+                        onClick = {
+                            sessionViewModel.clearMessages()
+                            showLoginModal = false
+                            showSignupModal = true
+                        },
+                        enabled = !state.isAuthBusy,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
                         Text("Don't have an account? Sign up as a Realtor / Broker", color = PivotNavy, fontWeight = FontWeight.Bold)
@@ -156,30 +185,37 @@ fun PivotLandingScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        showLoginModal = false
-                        val lower = emailInput.lowercase()
-                        if (lower.contains("admin")) {
-                            onOpenAdmin()
-                        } else if (lower.contains("runner")) {
-                            onOpenRunner()
-                        } else {
-                            onOpenRealtorNina()
+                        sessionViewModel.signInWithServer(emailInput) { session ->
+                            showLoginModal = false
+                            when (session.role) {
+                                "admin" -> onOpenAdmin()
+                                "photo_runner" -> onOpenRunner()
+                                else -> onOpenRealtorNina()
+                            }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy)
+                    enabled = !state.isAuthBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                    modifier = Modifier.testTag("login_submit_button")
                 ) {
-                    Text("Sign In")
+                    if (state.isAuthBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (state.isAuthBusy) "Signing In..." else "Sign In")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLoginModal = false }) { Text("Cancel", color = Color.Gray) }
+                TextButton(onClick = { showLoginModal = false }, enabled = !state.isAuthBusy) {
+                    Text("Cancel", color = Color.Gray)
+                }
             }
         )
     }
 
-    // Realtor / Broker Public Signup & Subscription Modal
     if (showSignupModal) {
-        var selectedTier by remember { mutableStateOf("pro") } // "pro" or "all_in"
+        var businessName by remember { mutableStateOf("") }
+        var selectedTier by remember { mutableStateOf("solo_149") }
         var promoCode by remember { mutableStateOf("") }
         var signupEmail by remember { mutableStateOf("") }
 
@@ -187,67 +223,110 @@ fun PivotLandingScreen(
             containerColor = Color.White,
             titleContentColor = PivotNavy,
             textContentColor = PivotSlateGray,
-            onDismissRequest = { showSignupModal = false },
+            onDismissRequest = { if (!state.isAuthBusy) showSignupModal = false },
             title = { Text("Subscribe as Realtor / Broker", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 420.dp)) {
-                    Text("Select your monthly subscription tier:")
-
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = if (selectedTier == "pro") PivotLightBg2 else Color.White),
-                        border = androidx.compose.foundation.BorderStroke(1.5.dp, if (selectedTier == "pro") PivotNavy else Color.LightGray),
-                        modifier = Modifier.fillMaxWidth().clickable { selectedTier = "pro" }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text("Pro Self-Shoot ($79/mo)", fontWeight = FontWeight.Bold, color = PivotNavy)
-                            Text("Automated Vendor Sign-Ups, Smart Order Auto-Accept, Credential Vault, Automated Valuation Completion, & in-app Photo & Router tool.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = if (selectedTier == "all_in") PivotLightBg2 else Color.White),
-                        border = androidx.compose.foundation.BorderStroke(1.5.dp, if (selectedTier == "all_in") PivotNavy else Color.LightGray),
-                        modifier = Modifier.fillMaxWidth().clickable { selectedTier = "all_in" }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text("All-In Managed Photos (Coming Soon)", fontWeight = FontWeight.Bold, color = PivotNavy)
-                            Text("Everything in Pro, plus dispatching PIVOT Photo Runners to capture property photos.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+                    OutlinedTextField(
+                        value = businessName,
+                        onValueChange = { businessName = it },
+                        label = { Text("Brokerage / Business Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("signup_business_input")
+                    )
 
                     OutlinedTextField(
                         value = signupEmail,
                         onValueChange = { signupEmail = it },
                         label = { Text("Realtor Email Address") },
-                        modifier = Modifier.fillMaxWidth()
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("signup_email_input")
                     )
+
+                    Text("Select your monthly plan:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = if (selectedTier == "solo_149") PivotLightBg2 else Color.White),
+                        border = BorderStroke(1.5.dp, if (selectedTier == "solo_149") PivotNavy else Color.LightGray),
+                        modifier = Modifier.fillMaxWidth().clickable { selectedTier = "solo_149" }
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("Solo ($149/mo)", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            Text("Single Realtor / Broker automation & credential vault.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = if (selectedTier == "team_299") PivotLightBg2 else Color.White),
+                        border = BorderStroke(1.5.dp, if (selectedTier == "team_299") PivotNavy else Color.LightGray),
+                        modifier = Modifier.fillMaxWidth().clickable { selectedTier = "team_299" }
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("Team ($299/mo)", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            Text("Multiple agents, photo runners & shared order routing.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = if (selectedTier == "enterprise") PivotLightBg2 else Color.White),
+                        border = BorderStroke(1.5.dp, if (selectedTier == "enterprise") PivotNavy else Color.LightGray),
+                        modifier = Modifier.fillMaxWidth().clickable { selectedTier = "enterprise" }
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("Enterprise", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            Text("High-volume brokerage operations & custom onboarding.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
 
                     OutlinedTextField(
                         value = promoCode,
                         onValueChange = { promoCode = it },
                         label = { Text("Promo / Founder Code (e.g. FOUNDER100)") },
-                        modifier = Modifier.fillMaxWidth()
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("signup_promo_input")
                     )
+
                     if (promoCode.trim().uppercase() == "FOUNDER100") {
                         Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(6.dp)) {
-                            Text("✓ FOUNDER100 Applied: $0/mo – Active Pro Access", color = Color(0xFF065F46), fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
+                            Text("✓ FOUNDER100 Applied: $0/mo", color = Color(0xFF065F46), fontWeight = FontWeight.Bold, modifier = Modifier.padding(8.dp))
                         }
+                    }
+
+                    if (state.authErrorMessage != null) {
+                        Text(state.authErrorMessage.orEmpty(), color = Color(0xFF991B1B), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showSignupModal = false
-                        onOpenRealtorNina()
+                        sessionViewModel.signUpWithServer(
+                            businessName = businessName,
+                            email = signupEmail,
+                            planTier = selectedTier,
+                            promoCode = promoCode
+                        ) {
+                            showSignupModal = false
+                            onOpenRealtorNina()
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy)
+                    enabled = !state.isAuthBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                    modifier = Modifier.testTag("signup_submit_button")
                 ) {
-                    Text(if (promoCode.trim().uppercase() == "FOUNDER100") "Activate Pro Access" else "Proceed to Secure Checkout")
+                    Text(
+                        when {
+                            state.isAuthBusy -> "Creating..."
+                            promoCode.trim().uppercase() == "FOUNDER100" -> "Activate Access"
+                            else -> "Create Account"
+                        }
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSignupModal = false }) { Text("Cancel", color = Color.Gray) }
+                TextButton(onClick = { showSignupModal = false }, enabled = !state.isAuthBusy) {
+                    Text("Cancel", color = Color.Gray)
+                }
             }
         )
     }

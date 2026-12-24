@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.OperationsLogEntry
+import com.example.data.model.PivotInvite
 import com.example.data.model.PivotRunnerProfile
 import com.example.ui.PivotSessionViewModel
 
@@ -38,6 +39,13 @@ fun PivotAdminScreen(
             TopAppBar(
                 title = { Text("Admin Hub", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = PivotNavy)) },
                 actions = {
+                    IconButton(
+                        onClick = { sessionViewModel.refreshAdminWorkspace() },
+                        enabled = !state.isSyncing,
+                        modifier = Modifier.testTag("admin_refresh_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Sync server", tint = PivotNavy)
+                    }
                     TextButton(onClick = onLogout, modifier = Modifier.testTag("admin_logout_button")) {
                         Icon(Icons.Default.Logout, contentDescription = "Log out", tint = PivotNavy, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
@@ -62,69 +70,132 @@ fun PivotAdminScreen(
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize().background(PivotLightBg1)) {
-            when (selectedTab) {
-                AdminTab.OPERATIONS -> AdminOperationsView(
-                    logs = state.activityLogs,
-                    onInviteRunner = { showInviteRunnerDialog = true },
-                    onAddCompRealtor = { showAddCompRealtorDialog = true },
-                    onNewOrder = { showNewOrderDialog = true }
-                )
-                AdminTab.AI_AGENT -> AdminAiAgentView(
-                    state = state,
-                    onRunFullPipeline = { orderId, mlsOverride -> sessionViewModel.runFullAgentPipeline(orderId, mlsOverride) },
-                    onPullMls = { orderId, mlsOverride -> sessionViewModel.pullMlsDataForOrder(orderId, mlsOverride) },
-                    onDraftReport = { orderId -> sessionViewModel.draftReportForOrder(orderId) },
-                    onRunQc = { orderId -> sessionViewModel.runPreSubmitQc(orderId) },
-                    onSubmitReport = { orderId -> sessionViewModel.submitOrderReport(orderId) },
-                    onPostSubmitQcAndResubmit = { orderId -> sessionViewModel.runPostSubmitQcAndResubmit(orderId) },
-                    onToggleAutoAccept = { orderId -> sessionViewModel.toggleOrderAutoAccept(orderId) },
-                    onDismissMessages = { sessionViewModel.clearAgentMessages() }
-                )
-                AdminTab.RUNNERS -> AdminRunnersManagementView(
-                    runners = state.runners,
-                    onInviteRunner = { showInviteRunnerDialog = true }
-                )
-                AdminTab.REALTORS -> AdminCompRealtorsView(
-                    realtors = state.compRealtors,
-                    onAddRealtor = { showAddCompRealtorDialog = true }
-                )
+        Column(modifier = Modifier.padding(padding).fillMaxSize().background(PivotLightBg1)) {
+            if (state.isSyncing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = PivotNavy)
+            }
+            if (state.syncErrorMessage != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(state.syncErrorMessage.orEmpty(), color = Color(0xFF991B1B), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { sessionViewModel.clearMessages() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Dismiss error", tint = Color(0xFF991B1B))
+                        }
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    AdminTab.OPERATIONS -> AdminOperationsView(
+                        serverOnline = state.serverOnline,
+                        serverStatusText = state.serverStatusText,
+                        logs = state.activityLogs,
+                        onInviteRunner = { showInviteRunnerDialog = true },
+                        onAddCompRealtor = { showAddCompRealtorDialog = true },
+                        onNewOrder = { showNewOrderDialog = true }
+                    )
+                    AdminTab.AI_AGENT -> AdminAiAgentView(
+                        state = state,
+                        onRunFullPipeline = { orderId, mlsOverride -> sessionViewModel.runFullAgentPipeline(orderId, mlsOverride) },
+                        onPullMls = { orderId, mlsOverride -> sessionViewModel.pullMlsDataForOrder(orderId, mlsOverride) },
+                        onDraftReport = { orderId -> sessionViewModel.draftReportForOrder(orderId) },
+                        onRunQc = { orderId -> sessionViewModel.runPreSubmitQc(orderId) },
+                        onSubmitReport = { orderId -> sessionViewModel.submitOrderReport(orderId) },
+                        onPostSubmitQcAndResubmit = { orderId -> sessionViewModel.runPostSubmitQcAndResubmit(orderId) },
+                        onToggleAutoAccept = { orderId -> sessionViewModel.toggleOrderAutoAccept(orderId) },
+                        onDismissMessages = { sessionViewModel.clearAgentMessages() }
+                    )
+                    AdminTab.RUNNERS -> AdminRunnersManagementView(
+                        runners = state.runners,
+                        onInviteRunner = { showInviteRunnerDialog = true }
+                    )
+                    AdminTab.REALTORS -> AdminCompRealtorsView(
+                        invites = state.invites,
+                        onAddRealtor = { showAddCompRealtorDialog = true }
+                    )
+                }
             }
         }
+    }
+
+    if (state.lastOneTimeInviteToken != null) {
+        AlertDialog(
+            containerColor = Color.White,
+            titleContentColor = PivotNavy,
+            textContentColor = PivotNavy,
+            onDismissRequest = { sessionViewModel.clearInviteTokenDialog() },
+            title = { Text("One-Time Invite Token", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Save this invite token for ${state.lastOneTimeInviteEmail.orEmpty()} now—the server will not display it again.", style = MaterialTheme.typography.bodySmall)
+                    Surface(color = PivotLightBg2, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = state.lastOneTimeInviteToken.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = PivotNavy,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { sessionViewModel.clearInviteTokenDialog() },
+                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy)
+                ) { Text("Done") }
+            }
+        )
     }
 
     if (showInviteRunnerDialog) {
         var rName by remember { mutableStateOf("") }
         var rEmail by remember { mutableStateOf("") }
         var rPhone by remember { mutableStateOf("") }
-        var rState by remember { mutableStateOf("MD") }
+        var rRate by remember { mutableStateOf("45") }
         var rZips by remember { mutableStateOf("") }
         AlertDialog(
             containerColor = Color.White,
             titleContentColor = PivotNavy,
             textContentColor = PivotNavy,
             onDismissRequest = { showInviteRunnerDialog = false },
-            title = { Text("Invite Photo Runner", fontWeight = FontWeight.Bold) },
+            title = { Text("Add & Invite Photo Runner", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text("Runner Full Name") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = rEmail, onValueChange = { rEmail = it }, label = { Text("Email Address") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = rPhone, onValueChange = { rPhone = it }, label = { Text("Mobile Phone (Optional)") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = rName, onValueChange = { rName = it }, label = { Text("Runner Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = rEmail, onValueChange = { rEmail = it }, label = { Text("Email Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = rState, onValueChange = { rState = it }, label = { Text("State") }, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = rZips, onValueChange = { rZips = it }, label = { Text("Covered ZIPs") }, placeholder = { Text("20901, 20910") }, modifier = Modifier.weight(2f))
+                        OutlinedTextField(value = rPhone, onValueChange = { rPhone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = rRate, onValueChange = { rRate = it }, label = { Text("Rate ($)") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
+                    OutlinedTextField(
+                        value = rZips,
+                        onValueChange = { rZips = it },
+                        label = { Text("Covered ZIPs (comma-separated)") },
+                        placeholder = { Text("20901, 20910") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (rName.isNotBlank() && rEmail.isNotBlank()) {
-                            sessionViewModel.inviteRunner(
+                        if (rName.isNotBlank()) {
+                            sessionViewModel.createRunnerOnServer(
                                 name = rName,
                                 email = rEmail,
                                 phone = rPhone,
-                                state = rState,
+                                ratePerOrder = rRate.toDoubleOrNull() ?: 0.0,
                                 coveredZips = rZips.split(",").map { it.trim() }.filter { it.isNotBlank() }
                             )
                             showInviteRunnerDialog = false
@@ -133,7 +204,7 @@ fun PivotAdminScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
                     modifier = Modifier.testTag("confirm_invite_runner_button")
                 ) {
-                    Text("Send Invite Link")
+                    Text("Save Runner")
                 }
             },
             dismissButton = {
@@ -144,12 +215,13 @@ fun PivotAdminScreen(
 
     if (showNewOrderDialog) {
         var address by remember { mutableStateOf("") }
-        var clientLender by remember { mutableStateOf("GroundWorks Valuation") }
-        var reportType by remember { mutableStateOf("BPO") }
-        var propertyCategory by remember { mutableStateOf("Residential") }
+        var zipCode by remember { mutableStateOf("") }
+        var portalName by remember { mutableStateOf("groundworks") }
+        var orderType by remember { mutableStateOf("BPO") }
         var feeInput by remember { mutableStateOf("85") }
-        var estValInput by remember { mutableStateOf("450000") }
-        var mlsInput by remember { mutableStateOf("") }
+        var dueDateInput by remember { mutableStateOf("") }
+        var accessNotes by remember { mutableStateOf("") }
+        var validationError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
             containerColor = Color.White,
@@ -158,58 +230,65 @@ fun PivotAdminScreen(
             onDismissRequest = { showNewOrderDialog = false },
             title = { Text("New Valuation Order", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Property Address") }, modifier = Modifier.fillMaxWidth().testTag("new_order_address_input"))
-                    OutlinedTextField(value = clientLender, onValueChange = { clientLender = it }, label = { Text("Vendor / Client") }, modifier = Modifier.fillMaxWidth())
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Property Address *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("new_order_address_input"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = feeInput, onValueChange = { feeInput = it }, label = { Text("Fee ($)") }, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = estValInput, onValueChange = { estValInput = it }, label = { Text("Est. Value ($)") }, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = zipCode, onValueChange = { zipCode = it.filter(Char::isDigit).take(5) }, label = { Text("ZIP (5 digits) *") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = feeInput, onValueChange = { feeInput = it }, label = { Text("Fee ($)") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    OutlinedTextField(value = mlsInput, onValueChange = { mlsInput = it }, label = { Text("MLS # (Optional)") }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = propertyCategory == "Residential",
-                            onClick = { propertyCategory = "Residential" },
-                            label = { Text("Residential", maxLines = 1) },
+                            selected = portalName == "groundworks",
+                            onClick = { portalName = "groundworks" },
+                            label = { Text("GroundWorks", maxLines = 1) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
-                            selected = propertyCategory == "Commercial",
-                            onClick = { propertyCategory = "Commercial" },
-                            label = { Text("Commercial", maxLines = 1) },
+                            selected = portalName == "class_valuation",
+                            onClick = { portalName = "class_valuation" },
+                            label = { Text("Class Val", maxLines = 1) },
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = reportType == "BPO",
-                            onClick = { reportType = "BPO" },
+                            selected = orderType == "BPO",
+                            onClick = { orderType = "BPO" },
                             label = { Text("BPO", maxLines = 1) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
-                            selected = reportType == "PCR",
-                            onClick = { reportType = "PCR" },
-                            label = { Text("PCR", maxLines = 1) },
+                            selected = orderType == "APPRAISAL",
+                            onClick = { orderType = "APPRAISAL" },
+                            label = { Text("APPRAISAL", maxLines = 1) },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                    OutlinedTextField(value = dueDateInput, onValueChange = { dueDateInput = it }, label = { Text("Due Date (YYYY-MM-DD, optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = accessNotes, onValueChange = { accessNotes = it }, label = { Text("Access Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (validationError != null) {
+                        Text(validationError.orEmpty(), color = Color(0xFF991B1B), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (address.isNotBlank()) {
-                            sessionViewModel.createOrder(
-                                address = address,
-                                clientLender = clientLender,
-                                reportType = reportType,
-                                propertyCategory = propertyCategory,
-                                fee = feeInput.toDoubleOrNull() ?: 85.0,
-                                estimatedValue = estValInput.toDoubleOrNull() ?: 0.0,
-                                mlsNumber = mlsInput
-                            )
-                            showNewOrderDialog = false
+                        when {
+                            address.isBlank() -> validationError = "Enter a property address."
+                            zipCode.length != 5 -> validationError = "ZIP code must be exactly 5 digits."
+                            else -> {
+                                sessionViewModel.createOrderOnServer(
+                                    address = address,
+                                    portalName = portalName,
+                                    zipCode = zipCode,
+                                    orderType = orderType,
+                                    fee = feeInput.toDoubleOrNull(),
+                                    dueDateIso = dueDateInput.ifBlank { null },
+                                    accessNotes = accessNotes.ifBlank { null }
+                                )
+                                showNewOrderDialog = false
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
@@ -225,32 +304,31 @@ fun PivotAdminScreen(
     }
 
     if (showAddCompRealtorDialog) {
-        var cName by remember { mutableStateOf("") }
         var cEmail by remember { mutableStateOf("") }
         AlertDialog(
             containerColor = Color.White,
             titleContentColor = PivotNavy,
             textContentColor = PivotNavy,
             onDismissRequest = { showAddCompRealtorDialog = false },
-            title = { Text("Add Comp Realtor", fontWeight = FontWeight.Bold) },
+            title = { Text("Invite Realtor", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = cName, onValueChange = { cName = it }, label = { Text("Realtor Full Name") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = cEmail, onValueChange = { cEmail = it }, label = { Text("Email Address") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = cEmail, onValueChange = { cEmail = it }, label = { Text("Realtor Email Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Creates a server invite and shows the one-time invite token.", style = MaterialTheme.typography.bodySmall, color = PivotSlateGray)
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (cName.isNotBlank() && cEmail.isNotBlank()) {
-                            sessionViewModel.addCompRealtor(cName, cEmail)
+                        if (cEmail.isNotBlank()) {
+                            sessionViewModel.inviteRealtorOnServer(cEmail)
                             showAddCompRealtorDialog = false
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
                     modifier = Modifier.testTag("confirm_add_realtor_button")
                 ) {
-                    Text("Create Account")
+                    Text("Create Invite")
                 }
             },
             dismissButton = {
@@ -269,6 +347,8 @@ enum class AdminTab(val label: String, val icon: androidx.compose.ui.graphics.ve
 
 @Composable
 fun AdminOperationsView(
+    serverOnline: Boolean?,
+    serverStatusText: String,
     logs: List<OperationsLogEntry>,
     onInviteRunner: () -> Unit,
     onAddCompRealtor: () -> Unit,
@@ -314,6 +394,30 @@ fun AdminOperationsView(
         }
 
         item {
+            Surface(
+                color = when (serverOnline) {
+                    true -> Color(0xFFD1FAE5)
+                    false -> Color(0xFFFEE2E2)
+                    null -> PivotLightBg2
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = serverStatusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when (serverOnline) {
+                        true -> Color(0xFF065F46)
+                        false -> Color(0xFF991B1B)
+                        null -> PivotNavy
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -329,6 +433,12 @@ fun AdminOperationsView(
                     Spacer(Modifier.width(4.dp))
                     Text("New Order", maxLines = 1)
                 }
+            }
+        }
+
+        if (logs.isEmpty()) {
+            item {
+                Text("No activity logged in this session yet.", style = MaterialTheme.typography.bodySmall, color = PivotSlateGray)
             }
         }
 
@@ -356,7 +466,6 @@ fun AdminRunnersManagementView(
     runners: List<PivotRunnerProfile>,
     onInviteRunner: () -> Unit
 ) {
-    val totalPayoutDue = runners.sumOf { it.payoutBalance }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -367,37 +476,20 @@ fun AdminRunnersManagementView(
                 Button(onClick = onInviteRunner, colors = ButtonDefaults.buttonColors(containerColor = PivotNavy), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Invite Runner", maxLines = 1)
+                    Text("Add Runner", maxLines = 1)
                 }
             }
         }
 
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PivotNavy),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(18.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Itemized Runner Payouts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("${runners.sumOf { it.completedCount }} completed inspections", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-                    }
-                    Text(
-                        text = "$${"%.0f".format(totalPayoutDue)}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF34D399)
-                    )
+        if (runners.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("No runners found on server yet.", style = MaterialTheme.typography.bodySmall, color = PivotSlateGray, modifier = Modifier.padding(18.dp))
                 }
             }
         }
 
-        items(runners, key = { it.id }) { runner ->
+        items(runners, key = { it.id.ifBlank { it.name + it.email } }) { runner ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 shape = RoundedCornerShape(14.dp),
@@ -407,25 +499,31 @@ fun AdminRunnersManagementView(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(runner.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy)
-                        Text("$${"%.0f".format(runner.payoutBalance)} due", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF059669))
-                    }
-                    Text("Email: ${runner.email}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
-                    if (runner.phone.isNotBlank() || runner.state.isNotBlank()) {
-                        val territory = buildString {
-                            if (runner.phone.isNotBlank()) append(runner.phone)
-                            if (runner.phone.isNotBlank() && runner.state.isNotBlank()) append(" • ")
-                            if (runner.state.isNotBlank()) append(runner.state)
+                        if (runner.ratePerOrder > 0) {
+                            Text("$${"%.0f".format(runner.ratePerOrder)}/order", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF059669))
                         }
-                        Text(territory, style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     }
+                    if (runner.email.isNotBlank()) Text("Email: ${runner.email}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    if (runner.phone.isNotBlank()) Text("Phone: ${runner.phone}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     if (runner.coveredZips.isNotEmpty()) {
                         Text("ZIPs: ${runner.coveredZips.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = PivotSlateGray)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(6.dp)) {
-                            Text("Active Runner", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF065F46), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        Surface(
+                            color = if (runner.isActive) Color(0xFFD1FAE5) else Color(0xFFE2E8F0),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (runner.isActive) "Active Runner" else "Inactive",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (runner.isActive) Color(0xFF065F46) else Color(0xFF334155),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
-                        Text("${runner.completedCount} completed", style = MaterialTheme.typography.labelSmall, color = PivotSlateGray)
+                        if (runner.routeToken.isNotBlank()) {
+                            Text("Board Link Ready", style = MaterialTheme.typography.labelSmall, color = PivotNavy)
+                        }
                     }
                 }
             }
@@ -435,7 +533,7 @@ fun AdminRunnersManagementView(
 
 @Composable
 fun AdminCompRealtorsView(
-    realtors: List<Pair<String, String>>,
+    invites: List<PivotInvite>,
     onAddRealtor: () -> Unit
 ) {
     LazyColumn(
@@ -444,16 +542,24 @@ fun AdminCompRealtorsView(
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Realtor Accounts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PivotNavy)
+                Text("Realtor & Runner Invites", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PivotNavy)
                 Button(onClick = onAddRealtor, colors = ButtonDefaults.buttonColors(containerColor = PivotNavy), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add Realtor", maxLines = 1)
+                    Text("Invite", maxLines = 1)
                 }
             }
         }
 
-        items(realtors) { (name, email) ->
+        if (invites.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text("No invites synced from server yet.", style = MaterialTheme.typography.bodySmall, color = PivotSlateGray, modifier = Modifier.padding(18.dp))
+                }
+            }
+        }
+
+        items(invites, key = { it.id }) { invite ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 shape = RoundedCornerShape(14.dp),
@@ -461,10 +567,23 @@ fun AdminCompRealtorsView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy)
-                    Text("Email: $email", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
-                    Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(6.dp)) {
-                        Text("Pro Plan – Active", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF065F46), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                    Text(invite.email, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy)
+                    Text("Role: ${invite.role.replace('_', ' ')}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    Surface(
+                        color = when (invite.status.lowercase()) {
+                            "accepted" -> Color(0xFFD1FAE5)
+                            "expired" -> Color(0xFFFEE2E2)
+                            else -> Color(0xFFFEF3C7)
+                        },
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = invite.status.replaceFirstChar { it.uppercase() },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PivotNavy,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }

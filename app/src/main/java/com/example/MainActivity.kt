@@ -43,33 +43,47 @@ private fun PivotRoot() {
     var currentScreen by rememberSaveable { mutableStateOf("welcome") } // "welcome", "realtor_nina", "runner", "admin_hub"
 
     BackHandler(enabled = currentScreen != "welcome") {
+        sessionViewModel.logout()
+        currentScreen = "welcome"
+    }
+
+    val handleLogout: () -> Unit = {
+        sessionViewModel.logout()
         currentScreen = "welcome"
     }
 
     when (currentScreen) {
         "welcome" -> PivotLandingScreen(
+            sessionViewModel = sessionViewModel,
             onOpenRealtorNina = { currentScreen = "realtor_nina" },
             onOpenRunner = { currentScreen = "runner" },
-            onOpenAdmin = { currentScreen = "admin_hub" }
+            onOpenAdmin = {
+                sessionViewModel.openAdminWorkspaceDirect()
+                currentScreen = "admin_hub"
+            }
         )
         "realtor_nina" -> PivotInspectorScreen(
             userRole = "nina",
             sessionViewModel = sessionViewModel,
-            onLogout = { currentScreen = "welcome" }
+            onLogout = handleLogout
         )
         "runner" -> PivotInspectorScreen(
             userRole = "runner",
             sessionViewModel = sessionViewModel,
-            onLogout = { currentScreen = "welcome" }
+            onLogout = handleLogout
         )
         "admin_hub" -> PivotAdminScreen(
             sessionViewModel = sessionViewModel,
-            onLogout = { currentScreen = "welcome" }
+            onLogout = handleLogout
         )
         else -> PivotLandingScreen(
+            sessionViewModel = sessionViewModel,
             onOpenRealtorNina = { currentScreen = "realtor_nina" },
             onOpenRunner = { currentScreen = "runner" },
-            onOpenAdmin = { currentScreen = "admin_hub" }
+            onOpenAdmin = {
+                sessionViewModel.openAdminWorkspaceDirect()
+                currentScreen = "admin_hub"
+            }
         )
     }
 }
