@@ -16,8 +16,8 @@ import com.example.data.model.PivotRunnerProfile
 import com.example.data.model.VendorCredential
 import com.example.data.model.defaultPivotPlanTiers
 import com.example.data.remote.MlsAndAddressClient
-import com.example.data.remote.MlsMemberPullResult
 import com.example.data.remote.PivotApiClient
+import com.example.data.remote.ServerMlsLookupResult
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -97,6 +97,14 @@ data class PivotSessionState(
     val agentStatusMessage: String? = null,
     val planTiers: List<PivotPlanTier> = defaultPivotPlanTiers(),
     val payPerOrderPlan: PayPerOrderPlan = PayPerOrderPlan(),
+    val isSavingPlans: Boolean = false,
+    val planSaveMessage: String? = null,
+    val planErrorMessage: String? = null,
+    val isEvaluatingBilling: Boolean = false,
+    val billingStatusMessage: String? = null,
+    val planLockUntil: String = "",
+    val monthlyFee: Double? = null,
+    val orderQuota: Int? = null,
     val isLookingUpMlsMember: Boolean = false,
     val mlsLookupMessage: String? = null,
     val assistantBusy: Boolean = false,
@@ -114,6 +122,7 @@ class PivotSessionViewModel(
 
     init {
         checkServerHealth()
+        fetchPlansFromServer()
     }
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
@@ -229,41 +238,146 @@ class PivotSessionViewModel(
         _state.value = _state.value.copy(assistantReply = "", assistantError = null)
     }
 
+    fun clearPlanMessages() {
+        _state.value = _state.value.copy(planSaveMessage = null, planErrorMessage = null)
+    }
+
+    fun clearBillingMessage() {
+        _state.value = _state.value.copy(billingStatusMessage = null)
+    }
+
+    fun fetchPlansFromServer(tenantIdOverride: String = "") {
+        val tid = tenantIdOverride.ifBlank { _state.value.tenantId }
+        viewModelScope.launch {
+            apiClient.getPivotPlans(tid).fold(
+                onSuccess = { response ->
+                    val mergedTiers = response.tiers.ifEmpty { _state.value.planTiers }
+                    _state.value = _state.value.copy(
+                        planTiers = mergedTiers,
+                        payPerOrderPlan = response.payPerOrderPlan
+                    )
+                },
+                onFailure = { err ->
+                    Log.w(TAG, "Could not load plans from server: ${err.localizedMessage}")
+                }
+            )
+        }
+    }
+
     fun updatePlanTier(updated: PivotPlanTier) {
+        val nextTiers = _state.value.planTiers.map { if (it.id == updated.id) updated else it }
         _state.value = _state.value.copy(
-            planTiers = _state.value.planTiers.map { if (it.id == updated.id) updated else it }
+            planTiers = nextTiers,
+            isSavingPlans = true,
+            planSaveMessage = null,
+            planErrorMessage = null
         )
-        prependLog("Pricing Updated", "Updated ${updated.name} tier to $${updated.monthlyPrice}/mo (${updated.orderRangeLabel}).")
+        viewModelScope.launch {
+            try {
+                apiClient.updatePivotPlans(
+                    tenantId = _state.value.tenantId,
+                    callerEmail = _state.value.currentUserEmail,
+                    tiers = nextTiers,
+                    payPerOrderPlan = _state.value.payPerOrderPlan
+                ).fold(
+                    onSuccess = { saved ->
+                        _state.value = _state.value.copy(
+                            planTiers = saved.tiers.ifEmpty { nextTiers },
+                            payPerOrderPlan = saved.payPerOrderPlan,
+                            planSaveMessage = "Saved ${updated.name} tier to server."
+                        )
+                        prependLog("Pricing Updated", "Saved ${updated.name} tier ($${updated.monthlyPrice}/mo) to server.")
+                    },
+                    onFailure = { err ->
+                        _state.value = _state.value.copy(
+                            planErrorMessage = err.localizedMessage ?: "Could not save plan changes to server."
+                        )
+                    }
+                )
+            } finally {
+                _state.value = _state.value.copy(isSavingPlans = false)
+            }
+        }
     }
 
     fun updatePayPerOrderPlan(updated: PayPerOrderPlan) {
-        _state.value = _state.value.copy(payPerOrderPlan = updated)
-        prependLog("Pricing Updated", "Updated Pay-Per-Order to $${updated.bpoRate} BPO / $${updated.pcrRate} PCR (${updated.lockDays}-day lock).")
+        _state.value = _state.value.copy(
+            payPerOrderPlan = updated,
+            isSavingPlans = true,
+            planSaveMessage = null,
+            planErrorMessage = null
+        )
+        viewModelScope.launch {
+            try {
+                apiClient.updatePivotPlans(
+                    tenantId = _state.value.tenantId,
+                    callerEmail = _state.value.currentUserEmail,
+                    tiers = _state.value.planTiers,
+                    payPerOrderPlan = updated
+                ).fold(
+                    onSuccess = { saved ->
+                        _state.value = _state.value.copy(
+                            planTiers = saved.tiers.ifEmpty { _state.value.planTiers },
+                            payPerOrderPlan = saved.payPerOrderPlan,
+                            planSaveMessage = "Saved Pay-Per-Order pricing to server."
+                        )
+                        prependLog("Pricing Updated", "Saved Pay-Per-Order ($${updated.bpoRate} BPO / $${updated.pcrRate} PCR, ${updated.lockDays}-day lock) to server.")
+                    },
+                    onFailure = { err ->
+                        _state.value = _state.value.copy(
+                            planErrorMessage = err.localizedMessage ?: "Could not save Pay-Per-Order pricing to server."
+                        )
+                    }
+                )
+            } finally {
+                _state.value = _state.value.copy(isSavingPlans = false)
+            }
+        }
+    }
+
+    fun evaluateBillingOnServer(apply: Boolean = false) {
+        if (_state.value.isEvaluatingBilling) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(isEvaluatingBilling = true, billingStatusMessage = null)
+            try {
+                apiClient.evaluateBilling(
+                    tenantId = _state.value.tenantId,
+                    apply = apply
+                ).fold(
+                    onSuccess = { res ->
+                        _state.value = _state.value.copy(
+                            billingStatusMessage = res.message,
+                            planLockUntil = res.lockedUntil.ifBlank { _state.value.planLockUntil }
+                        )
+                        prependLog("Billing Check", if (apply) "Applied billing evaluation: ${res.message}" else "Previewed billing evaluation: ${res.message}")
+                    },
+                    onFailure = { err ->
+                        _state.value = _state.value.copy(
+                            billingStatusMessage = "Billing check failed: ${err.localizedMessage ?: "Server error"}"
+                        )
+                    }
+                )
+            } finally {
+                _state.value = _state.value.copy(isEvaluatingBilling = false)
+            }
+        }
     }
 
     fun lookupMlsMemberForSignup(
         mlsId: String,
-        onFound: (MlsMemberPullResult) -> Unit
+        onFound: (ServerMlsLookupResult) -> Unit
     ) {
         val cleanId = mlsId.trim()
         if (cleanId.isBlank()) {
             _state.value = _state.value.copy(mlsLookupMessage = "Enter your MLS ID # first.")
             return
         }
-        val mlsCred = _state.value.mlsCredential
-        if (!mlsCred.isConfigured) {
-            _state.value = _state.value.copy(
-                mlsLookupMessage = "MLS directory isn't connected yet. Please fill in your details below — every field is editable."
-            )
-            return
-        }
         viewModelScope.launch {
             _state.value = _state.value.copy(isLookingUpMlsMember = true, mlsLookupMessage = null)
             try {
-                mlsClient.lookupMemberFromResoMls(
-                    endpointBaseUrl = mlsCred.resoEndpointUrl,
-                    bearerToken = mlsCred.bearerToken,
-                    memberMlsId = cleanId
+                apiClient.lookupMlsMember(
+                    mlsId = cleanId,
+                    tenantId = _state.value.tenantId
                 ).fold(
                     onSuccess = { member ->
                         _state.value = _state.value.copy(
@@ -449,24 +563,43 @@ class PivotSessionViewModel(
         viewModelScope.launch {
             _state.value = _state.value.copy(isAuthBusy = true, authErrorMessage = null)
             try {
-                apiClient.signup(cleanBrokerage, cleanEmail, planTier, promoCode).fold(
+                apiClient.signup(
+                    businessName = cleanBrokerage,
+                    email = cleanEmail,
+                    planTier = planTier,
+                    promoCode = promoCode,
+                    firstName = cleanFirst,
+                    lastName = cleanLast,
+                    phone = cleanPhone,
+                    address = cleanAddress,
+                    mlsId = cleanMlsId
+                ).fold(
                     onSuccess = { res ->
                         _state.value = _state.value.copy(
                             currentUserEmail = res.email,
                             currentUserName = displayFullName,
                             currentUserRole = "realtor",
                             tenantId = res.tenantId,
+                            monthlyFee = res.monthlyFee,
+                            orderQuota = res.orderQuota,
+                            planLockUntil = res.planLockUntil,
                             mlsCredential = _state.value.mlsCredential.copy(
                                 boardName = "MLS ID: $cleanMlsId",
-                                lastSyncedStatus = "MLS ID recorded at sign up"
+                                lastSyncedStatus = "MLS ID saved on server"
                             ),
-                            syncStatusMessage = "Account created (${res.planTier})."
+                            syncStatusMessage = buildString {
+                                append("Account created (${res.planTier}).")
+                                if (res.monthlyFee != null) append(" Fee: $${res.monthlyFee.toInt()}/mo.")
+                                if (res.orderQuota != null) append(" Quota: ${res.orderQuota}.")
+                                if (res.planLockUntil.isNotBlank()) append(" Locked until ${res.planLockUntil}.")
+                            }
                         )
                         val extra = buildList {
                             add("MLS ID: $cleanMlsId")
                             if (cleanPhone.isNotBlank()) add("Phone: $cleanPhone")
                             if (cleanAddress.isNotBlank()) add("Address: $cleanAddress")
                             add("Plan: ${res.planTier}")
+                            if (res.planLockUntil.isNotBlank()) add("Locked until: ${res.planLockUntil}")
                         }.joinToString(" • ")
                         prependLog("Signup", "New account for $displayFullName ($cleanBrokerage, ${res.email}) — $extra")
                         onComplete()
@@ -549,6 +682,18 @@ class PivotSessionViewModel(
                         _state.value = _state.value.copy(submissionPreference = if (auto) "auto" else "review")
                     },
                     onFailure = { /* non-fatal */ }
+                )
+
+                apiClient.getPivotPlans(tid).fold(
+                    onSuccess = { response ->
+                        if (response.tiers.isNotEmpty()) {
+                            _state.value = _state.value.copy(
+                                planTiers = response.tiers,
+                                payPerOrderPlan = response.payPerOrderPlan
+                            )
+                        }
+                    },
+                    onFailure = { errors.add("Plans: ${it.localizedMessage}") }
                 )
 
                 apiClient.listInvites(tid, caller).fold(

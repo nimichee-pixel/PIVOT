@@ -1,12 +1,14 @@
 package com.example.data.remote
 
 import android.net.Uri
+import com.example.data.model.PayPerOrderPlan
 import com.example.data.model.PivotChecklistItem
 import com.example.data.model.PivotInvite
 import com.example.data.model.PivotLoginResult
 import com.example.data.model.PivotOrder
 import com.example.data.model.PivotOrderStatus
 import com.example.data.model.PivotPhotoItem
+import com.example.data.model.PivotPlanTier
 import com.example.data.model.PivotRouteStop
 import com.example.data.model.PivotRunnerProfile
 import com.example.data.model.VendorCredential
@@ -29,11 +31,45 @@ data class ServerHealthInfo(
     val vroomConfigured: Boolean = false
 )
 
+class PivotApiHttpException(
+    val statusCode: Int,
+    override val message: String
+) : IOException(message)
+
 data class SignupResult(
     val tenantId: String,
     val email: String,
     val planTier: String,
+    val message: String,
+    val monthlyFee: Double? = null,
+    val orderQuota: Int? = null,
+    val planLockUntil: String = ""
+)
+
+data class PivotPlansResponse(
+    val tiers: List<PivotPlanTier>,
+    val payPerOrderPlan: PayPerOrderPlan
+)
+
+data class BillingEvaluationResult(
+    val tenantId: String,
+    val currentPlan: String,
+    val recommendedPlan: String,
+    val monthlyOrderCount: Int,
+    val actionTaken: String,
+    val lockedUntil: String,
     val message: String
+)
+
+data class ServerMlsLookupResult(
+    val mlsId: String,
+    val firstName: String,
+    val lastName: String,
+    val email: String,
+    val phone: String,
+    val office: String,
+    val businessName: String,
+    val address: String
 )
 
 data class InviteCreateResult(
@@ -89,6 +125,13 @@ class PivotApiClient(
         url: String,
         bodyJson: JSONObject? = null,
         headers: Map<String, String> = emptyMap()
+    ): String = executeRawJson(method, url, bodyJson?.toString(), headers)
+
+    private suspend fun executeRawJson(
+        method: String,
+        url: String,
+        rawJsonBody: String?,
+        headers: Map<String, String> = emptyMap()
     ): String = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url)
         headers.forEach { (k, v) ->
@@ -96,15 +139,15 @@ class PivotApiClient(
         }
         when (method.uppercase()) {
             "GET" -> builder.get()
-            "POST" -> builder.post((bodyJson?.toString() ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
-            "PUT" -> builder.put((bodyJson?.toString() ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
+            "POST" -> builder.post((rawJsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
+            "PUT" -> builder.put((rawJsonBody ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
             else -> throw IllegalArgumentException("Unsupported method: $method")
         }
         client.newCall(builder.build()).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val detail = extractErrorMessage(raw, response.code)
-                throw IOException(detail)
+                throw PivotApiHttpException(response.code, detail)
             }
             raw
         }
@@ -217,25 +260,231 @@ class PivotApiClient(
         )
     }
 
+    suspend fun getPivotPlans(tenantId: String = defaultTenantId): Result<PivotPlansResponse> = runCatching {
+        val raw = executeJson(
+            method = "GET",
+            url = buildUrl("/api/pivot/plans"),
+            headers = mapOf("X-Tenant-ID" to tenantId)
+        )
+        parsePlansResponse(raw)
+    }
+
+    suspend fun updatePivotPlans(
+        tenantId: String = defaultTenantId,
+        callerEmail: String,
+        tiers: List<PivotPlanTier>,
+        payPerOrderPlan: PayPerOrderPlan
+    ): Result<PivotPlansResponse> = runCatching {
+        val bodyArray = JSONArray().apply {
+            tiers.forEach { tier ->
+                put(JSONObject().apply {
+                    put("key", tier.id)
+                    put("name", tier.name)
+                    put("price", tier.monthlyPrice)
+                    if (tier.orderMin != null) put("order_min", tier.orderMin) else put("order_min", JSONObject.NULL)
+                    if (tier.orderMax != null) put("order_max", tier.orderMax) else put("order_max", JSONObject.NULL)
+                    put("max_orders", tier.maxOrders)
+                    put("bpo_rate", JSONObject.NULL)
+                    put("pcr_rate", JSONObject.NULL)
+                    put("lock_days", JSONObject.NULL)
+                    put("benefits", JSONArray(tier.benefits))
+                })
+            }
+            put(JSONObject().apply {
+                put("key", "pay_per_order")
+                put("name", "Pay Per Order")
+                put("price", JSONObject.NULL)
+                put("order_min", JSONObject.NULL)
+                put("order_max", JSONObject.NULL)
+                put("max_orders", JSONObject.NULL)
+                put("bpo_rate", payPerOrderPlan.bpoRate)
+                put("pcr_rate", payPerOrderPlan.pcrRate)
+                put("lock_days", payPerOrderPlan.lockDays)
+                put("benefits", JSONArray(payPerOrderPlan.benefits))
+            })
+        }
+        val raw = executeRawJson(
+            method = "PUT",
+            url = buildUrl("/api/pivot/plans"),
+            rawJsonBody = bodyArray.toString(),
+            headers = mapOf(
+                "X-Tenant-ID" to tenantId,
+                "X-Caller-Email" to callerEmail.trim().lowercase()
+            )
+        )
+        if (raw.trim().startsWith("{") || raw.trim().startsWith("[")) {
+            parsePlansResponse(raw)
+        } else {
+            PivotPlansResponse(tiers = tiers, payPerOrderPlan = payPerOrderPlan)
+        }
+    }
+
+    private fun parsePlansResponse(raw: String): PivotPlansResponse {
+        val arr = extractArray(raw, "plans")
+        val tiers = mutableListOf<PivotPlanTier>()
+        var payPerOrder = PayPerOrderPlan()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val key = item.firstString("key", "id")
+            val benefits = item.firstStringList("benefits")
+            if (key == "pay_per_order") {
+                val bpo = if (item.has("bpo_rate") && !item.isNull("bpo_rate")) item.optDouble("bpo_rate", 8.0).toInt() else 8
+                val pcr = if (item.has("pcr_rate") && !item.isNull("pcr_rate")) item.optDouble("pcr_rate", 3.0).toInt() else 3
+                val lockDays = if (item.has("lock_days") && !item.isNull("lock_days")) item.optInt("lock_days", 30) else 30
+                payPerOrder = PayPerOrderPlan(
+                    bpoRate = bpo,
+                    pcrRate = pcr,
+                    lockDays = lockDays,
+                    benefits = benefits.ifEmpty { PayPerOrderPlan().benefits }
+                )
+            } else if (key.isNotBlank()) {
+                val orderMin = if (item.has("order_min") && !item.isNull("order_min")) item.optInt("order_min") else null
+                val orderMax = if (item.has("order_max") && !item.isNull("order_max")) item.optInt("order_max") else null
+                val maxOrders = if (item.has("max_orders") && !item.isNull("max_orders")) item.optInt("max_orders") else (orderMax ?: 0)
+                val price = if (item.has("price") && !item.isNull("price")) item.optDouble("price", 0.0).toInt() else 0
+                val rangeLabel = when {
+                    orderMin != null && orderMax != null && orderMin <= 1 -> "Up to $orderMax orders/mo"
+                    orderMin != null && orderMax != null -> "$orderMin–$orderMax orders/mo"
+                    maxOrders > 0 -> "Up to $maxOrders orders/mo"
+                    else -> "Monthly plan"
+                }
+                tiers.add(
+                    PivotPlanTier(
+                        id = key,
+                        name = item.firstString("name").ifBlank { key.replace('_', ' ').replaceFirstChar { it.uppercase() } },
+                        monthlyPrice = price,
+                        orderRangeLabel = rangeLabel,
+                        maxOrders = maxOrders,
+                        benefits = benefits,
+                        orderMin = orderMin,
+                        orderMax = orderMax
+                    )
+                )
+            }
+        }
+        return PivotPlansResponse(tiers = tiers, payPerOrderPlan = payPerOrder)
+    }
+
+    suspend fun evaluateBilling(
+        tenantId: String = defaultTenantId,
+        apply: Boolean = false
+    ): Result<BillingEvaluationResult> = runCatching {
+        val payload = JSONObject().apply {
+            put("tenant_id", tenantId)
+            put("apply", apply)
+        }
+        val raw = executeJson(
+            method = "POST",
+            url = buildUrl("/api/pivot/billing/evaluate"),
+            bodyJson = payload,
+            headers = mapOf("X-Tenant-ID" to tenantId)
+        )
+        val obj = if (raw.trim().startsWith("{")) JSONObject(raw) else JSONObject()
+        val currentPlan = obj.firstString("current_plan", "plan_tier", "plan")
+        val recommendedPlan = obj.firstString("recommended_plan", "new_plan", "target_plan").ifBlank { currentPlan }
+        val orderCount = when {
+            obj.has("monthly_order_count") && !obj.isNull("monthly_order_count") -> obj.optInt("monthly_order_count")
+            obj.has("order_count") && !obj.isNull("order_count") -> obj.optInt("order_count")
+            else -> 0
+        }
+        val actionTaken = obj.firstString("action", "status", "result").ifBlank { "evaluated" }
+        val lockedUntil = obj.firstString("plan_lock_until", "locked_until")
+        val msg = obj.firstString("message", "reason").ifBlank {
+            buildString {
+                append("Orders this month: $orderCount • Current: $currentPlan")
+                if (recommendedPlan.isNotBlank() && recommendedPlan != currentPlan) {
+                    append(" • Recommended: $recommendedPlan")
+                }
+                if (lockedUntil.isNotBlank()) append(" • Locked until $lockedUntil")
+            }
+        }
+        BillingEvaluationResult(
+            tenantId = obj.firstString("tenant_id").ifBlank { tenantId },
+            currentPlan = currentPlan,
+            recommendedPlan = recommendedPlan,
+            monthlyOrderCount = orderCount,
+            actionTaken = actionTaken,
+            lockedUntil = lockedUntil,
+            message = msg
+        )
+    }
+
+    suspend fun lookupMlsMember(
+        mlsId: String,
+        tenantId: String = defaultTenantId
+    ): Result<ServerMlsLookupResult> = runCatching {
+        val cleanId = mlsId.trim()
+        require(cleanId.isNotBlank()) { "Enter your MLS ID # first." }
+        val raw = try {
+            executeJson(
+                method = "GET",
+                url = buildUrl("/api/pivot/mls-lookup", mapOf("mls_id" to cleanId)),
+                headers = mapOf("X-Tenant-ID" to tenantId)
+            )
+        } catch (e: PivotApiHttpException) {
+            when (e.statusCode) {
+                503 -> throw PivotApiHttpException(503, "MLS lookup isn't configured on the server yet. Please type your details below — every field is editable.")
+                404 -> throw PivotApiHttpException(404, "No MLS member found for ID #$cleanId. Please type your details below.")
+                else -> throw e
+            }
+        }
+        val obj = if (raw.trim().startsWith("{")) JSONObject(raw) else JSONObject()
+        val office = obj.firstString("office")
+        val businessName = obj.firstString("business_name").ifBlank { office }
+        ServerMlsLookupResult(
+            mlsId = obj.firstString("mls_id").ifBlank { cleanId },
+            firstName = obj.firstString("first_name"),
+            lastName = obj.firstString("last_name"),
+            email = obj.firstString("email"),
+            phone = obj.firstString("phone"),
+            office = office,
+            businessName = businessName,
+            address = obj.firstString("address")
+        )
+    }
+
     suspend fun signup(
         businessName: String,
         email: String,
         planTier: String,
-        promoCode: String
+        promoCode: String = "",
+        firstName: String = "",
+        lastName: String = "",
+        phone: String = "",
+        address: String = "",
+        mlsId: String = ""
     ): Result<SignupResult> = runCatching {
         val payload = JSONObject().apply {
             put("business_name", businessName.trim())
             put("email", email.trim())
             put("plan_tier", planTier.trim())
+            if (firstName.isNotBlank()) put("first_name", firstName.trim())
+            if (lastName.isNotBlank()) put("last_name", lastName.trim())
+            if (phone.isNotBlank()) put("phone", phone.trim())
+            if (address.isNotBlank()) put("address", address.trim())
+            if (mlsId.isNotBlank()) put("mls_id", mlsId.trim())
             if (promoCode.isNotBlank()) put("promo_code", promoCode.trim().uppercase())
         }
-        val raw = executeJson("POST", buildUrl("/api/pivot/signup"), payload)
+        val raw = try {
+            executeJson("POST", buildUrl("/api/pivot/signup"), payload)
+        } catch (e: PivotApiHttpException) {
+            when (e.statusCode) {
+                400 -> throw PivotApiHttpException(400, "Selected plan tier is invalid. Please pick a plan from Pricing & Plans.")
+                409 -> throw PivotApiHttpException(409, "An account with this email already exists. Try signing in instead.")
+                else -> throw e
+            }
+        }
         val obj = if (raw.trim().startsWith("{")) JSONObject(raw) else JSONObject()
+        val monthlyFee = if (obj.has("monthly_fee") && !obj.isNull("monthly_fee")) obj.optDouble("monthly_fee") else null
+        val orderQuota = if (obj.has("order_quota") && !obj.isNull("order_quota")) obj.optInt("order_quota") else null
         SignupResult(
             tenantId = obj.firstString("tenant_id", "id").ifBlank { defaultTenantId },
             email = obj.firstString("email").ifBlank { email.trim() },
             planTier = obj.firstString("plan_tier", "plan").ifBlank { planTier },
-            message = obj.firstString("message", "status").ifBlank { "Account created." }
+            message = obj.firstString("message", "status").ifBlank { "Account created." },
+            monthlyFee = monthlyFee,
+            orderQuota = orderQuota,
+            planLockUntil = obj.firstString("plan_lock_until", "locked_until")
         )
     }
 

@@ -309,7 +309,8 @@ fun PivotLandingScreen(
                                 sessionViewModel.lookupMlsMemberForSignup(mlsId) { member ->
                                     if (member.firstName.isNotBlank()) firstName = member.firstName
                                     if (member.lastName.isNotBlank()) lastName = member.lastName
-                                    if (member.brokerage.isNotBlank()) brokerage = member.brokerage
+                                    val resolvedBrokerage = member.businessName.ifBlank { member.office }
+                                    if (resolvedBrokerage.isNotBlank()) brokerage = resolvedBrokerage
                                     if (member.phone.isNotBlank()) phone = member.phone
                                     if (member.email.isNotBlank()) signupEmail = member.email
                                     if (member.address.isNotBlank()) address = member.address
@@ -414,7 +415,10 @@ fun PivotLandingScreen(
                                 color = PivotNavy
                             )
                             TextButton(
-                                onClick = { showPricingDialog = true },
+                                onClick = {
+                                    sessionViewModel.fetchPlansFromServer()
+                                    showPricingDialog = true
+                                },
                                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("signup_view_pricing_button")
                             ) {

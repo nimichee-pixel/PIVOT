@@ -176,7 +176,9 @@ data class PivotPlanTier(
     val monthlyPrice: Int,
     val orderRangeLabel: String,
     val maxOrders: Int,
-    val benefits: List<String>
+    val benefits: List<String>,
+    val orderMin: Int? = null,
+    val orderMax: Int? = null
 )
 
 @Keep
@@ -205,7 +207,9 @@ fun defaultPivotPlanTiers(): List<PivotPlanTier> = listOf(
             "Secure Credential Vault & MLS ID integration",
             "Choice of Review First or Auto BPO Processing",
             "Auto-adjusts up if you exceed 50 orders"
-        )
+        ),
+        orderMin = 1,
+        orderMax = 50
     ),
     PivotPlanTier(
         id = "prime_149",
@@ -219,7 +223,9 @@ fun defaultPivotPlanTiers(): List<PivotPlanTier> = listOf(
             "Automated BPO & PCR preparation with QC checks",
             "Post-submission QC monitoring & resubmission handling",
             "Auto-adjusts up on busy months or down on slow months"
-        )
+        ),
+        orderMin = 51,
+        orderMax = 100
     ),
     PivotPlanTier(
         id = "pro_219",
@@ -233,7 +239,9 @@ fun defaultPivotPlanTiers(): List<PivotPlanTier> = listOf(
             "Multi-vendor rules (GroundWorks, Class Valuation & more)",
             "Photo runner dispatch & territory assignments",
             "Auto-adjusts up on busy months or down on slow months"
-        )
+        ),
+        orderMin = 101,
+        orderMax = 175
     ),
     PivotPlanTier(
         id = "executive_350",
@@ -247,6 +255,8 @@ fun defaultPivotPlanTiers(): List<PivotPlanTier> = listOf(
             "Dedicated operations support & priority QC review",
             "Comprehensive valuation order history & reporting",
             "Flexible tier adjustment during slower months"
-        )
+        ),
+        orderMin = 176,
+        orderMax = 300
     )
 )

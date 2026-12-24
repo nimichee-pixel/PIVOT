@@ -367,15 +367,26 @@ fun PivotAdminScreen(
         AdminPricingEditorDialog(
             tiers = state.planTiers,
             payPerOrderPlan = state.payPerOrderPlan,
+            isSaving = state.isSavingPlans,
+            saveMessage = state.planSaveMessage,
+            errorMessage = state.planErrorMessage,
+            isEvaluatingBilling = state.isEvaluatingBilling,
+            billingStatusMessage = state.billingStatusMessage,
             onSaveTier = { updated -> sessionViewModel.updatePlanTier(updated) },
             onSavePayPerOrder = { updated -> sessionViewModel.updatePayPerOrderPlan(updated) },
+            onEvaluateBilling = { apply -> sessionViewModel.evaluateBillingOnServer(apply) },
             onDraftWithArt = { promptText ->
                 showPricingEditorDialog = false
+                sessionViewModel.clearPlanMessages()
                 artInitialMode = "Pricing Copy"
                 artInitialPrompt = promptText
                 selectedTab = AdminTab.AI_AGENT
             },
-            onDismiss = { showPricingEditorDialog = false }
+            onDismiss = {
+                sessionViewModel.clearPlanMessages()
+                sessionViewModel.clearBillingMessage()
+                showPricingEditorDialog = false
+            }
         )
     }
 }
@@ -384,31 +395,36 @@ fun PivotAdminScreen(
 private fun AdminPricingEditorDialog(
     tiers: List<PivotPlanTier>,
     payPerOrderPlan: PayPerOrderPlan,
+    isSaving: Boolean,
+    saveMessage: String?,
+    errorMessage: String?,
+    isEvaluatingBilling: Boolean,
+    billingStatusMessage: String?,
     onSaveTier: (PivotPlanTier) -> Unit,
     onSavePayPerOrder: (PayPerOrderPlan) -> Unit,
+    onEvaluateBilling: (apply: Boolean) -> Unit,
     onDraftWithArt: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var editingId by remember { mutableStateOf(tiers.firstOrNull()?.id ?: "pay_per_order") }
     val selectedTier = tiers.firstOrNull { it.id == editingId }
 
-    var tierName by remember(editingId) { mutableStateOf(selectedTier?.name.orEmpty()) }
-    var tierPrice by remember(editingId) { mutableStateOf(selectedTier?.monthlyPrice?.toString().orEmpty()) }
-    var tierRange by remember(editingId) { mutableStateOf(selectedTier?.orderRangeLabel.orEmpty()) }
-    var tierMaxOrders by remember(editingId) { mutableStateOf(selectedTier?.maxOrders?.toString().orEmpty()) }
-    var tierBenefits by remember(editingId) { mutableStateOf(selectedTier?.benefits?.joinToString("\n").orEmpty()) }
+    var tierName by remember(editingId, selectedTier?.name) { mutableStateOf(selectedTier?.name.orEmpty()) }
+    var tierPrice by remember(editingId, selectedTier?.monthlyPrice) { mutableStateOf(selectedTier?.monthlyPrice?.toString().orEmpty()) }
+    var tierOrderMin by remember(editingId, selectedTier?.orderMin) { mutableStateOf(selectedTier?.orderMin?.toString().orEmpty()) }
+    var tierMaxOrders by remember(editingId, selectedTier?.maxOrders) { mutableStateOf(selectedTier?.maxOrders?.toString().orEmpty()) }
+    var tierBenefits by remember(editingId, selectedTier?.benefits) { mutableStateOf(selectedTier?.benefits?.joinToString("\n").orEmpty()) }
 
     var bpoRate by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.bpoRate.toString()) }
     var pcrRate by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.pcrRate.toString()) }
     var lockDays by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.lockDays.toString()) }
     var ppoBenefits by remember(payPerOrderPlan) { mutableStateOf(payPerOrderPlan.benefits.joinToString("\n")) }
-    var savedBanner by remember(editingId) { mutableStateOf<String?>(null) }
 
     AlertDialog(
         containerColor = Color.White,
         titleContentColor = PivotNavy,
         textContentColor = PivotNavy,
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text("Plans & Pricing Editor", fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(
@@ -417,7 +433,7 @@ private fun AdminPricingEditorDialog(
             ) {
                 item {
                     Text(
-                        text = "Select a plan below to edit pricing, order limits, and benefits shown in Sign Up.",
+                        text = "Changes save directly to the live PIVOT server and update Sign Up for all users.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PivotSlateGray
                     )
@@ -459,6 +475,13 @@ private fun AdminPricingEditorDialog(
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
+                                value = tierOrderMin,
+                                onValueChange = { tierOrderMin = it.filter(Char::isDigit) },
+                                label = { Text("Min Orders") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
                                 value = tierMaxOrders,
                                 onValueChange = { tierMaxOrders = it.filter(Char::isDigit) },
                                 label = { Text("Max Orders") },
@@ -466,9 +489,6 @@ private fun AdminPricingEditorDialog(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                    }
-                    item {
-                        OutlinedTextField(value = tierRange, onValueChange = { tierRange = it }, label = { Text("Order Range Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     item {
                         OutlinedTextField(
@@ -524,7 +544,8 @@ private fun AdminPricingEditorDialog(
                             val prompt = if (editingId == "pay_per_order") {
                                 "Rewrite crisp, compelling bullet benefits for PIVOT's Pay Per Order plan ($${bpoRate.ifBlank { "8" }} per interior/exterior BPO, $${pcrRate.ifBlank { "3" }} per PCR, ${lockDays.ifBlank { "30" }}-day lock-in)."
                             } else {
-                                "Rewrite crisp, compelling bullet benefits for PIVOT's $tierName monthly plan ($${tierPrice}/mo, $tierRange, auto-adjusts up or down based on volume)."
+                                val range = if (tierOrderMin.isNotBlank() && tierMaxOrders.isNotBlank()) "$tierOrderMin–$tierMaxOrders orders/mo" else "up to $tierMaxOrders orders/mo"
+                                "Rewrite crisp, compelling bullet benefits for PIVOT's $tierName monthly plan ($${tierPrice}/mo, $range, auto-adjusts up or down based on volume)."
                             }
                             onDraftWithArt(prompt)
                         },
@@ -536,10 +557,50 @@ private fun AdminPricingEditorDialog(
                     }
                 }
 
-                if (savedBanner != null) {
+                item { HorizontalDivider(color = PivotBorderGray.copy(alpha = 0.4f)) }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Monthly Billing Check", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { onEvaluateBilling(false) },
+                                enabled = !isEvaluatingBilling,
+                                modifier = Modifier.weight(1f).testTag("billing_preview_button")
+                            ) {
+                                Text("Preview", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onEvaluateBilling(true) },
+                                enabled = !isEvaluatingBilling,
+                                modifier = Modifier.weight(1f).testTag("billing_apply_button")
+                            ) {
+                                Text("Apply Tier", maxLines = 1)
+                            }
+                        }
+                        if (isEvaluatingBilling) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = PivotNavy)
+                        }
+                        if (billingStatusMessage != null) {
+                            Surface(color = PivotLightBg2, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(billingStatusMessage, color = PivotNavy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (errorMessage != null) {
+                    item {
+                        Surface(color = Color(0xFFFEE2E2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(errorMessage, color = Color(0xFF991B1B), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+                }
+
+                if (saveMessage != null) {
                     item {
                         Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text(savedBanner.orEmpty(), color = Color(0xFF065F46), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
+                            Text(saveMessage, color = Color(0xFF065F46), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
                         }
                     }
                 }
@@ -556,27 +617,41 @@ private fun AdminPricingEditorDialog(
                             benefits = ppoBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
                         )
                         onSavePayPerOrder(updated)
-                        savedBanner = "Saved Pay-Per-Order pricing."
                     } else if (selectedTier != null) {
+                        val minVal = tierOrderMin.toIntOrNull() ?: selectedTier.orderMin
+                        val maxVal = tierMaxOrders.toIntOrNull() ?: selectedTier.maxOrders
+                        val rangeLabel = when {
+                            minVal != null && minVal <= 1 -> "Up to $maxVal orders/mo"
+                            minVal != null -> "$minVal–$maxVal orders/mo"
+                            else -> "Up to $maxVal orders/mo"
+                        }
                         val updated = selectedTier.copy(
                             name = tierName.trim().ifBlank { selectedTier.name },
                             monthlyPrice = tierPrice.toIntOrNull() ?: selectedTier.monthlyPrice,
-                            orderRangeLabel = tierRange.trim().ifBlank { selectedTier.orderRangeLabel },
-                            maxOrders = tierMaxOrders.toIntOrNull() ?: selectedTier.maxOrders,
+                            orderRangeLabel = rangeLabel,
+                            maxOrders = maxVal,
+                            orderMin = minVal,
+                            orderMax = maxVal,
                             benefits = tierBenefits.lines().map { it.trim() }.filter { it.isNotBlank() }
                         )
                         onSaveTier(updated)
-                        savedBanner = "Saved ${updated.name} tier."
                     }
                 },
+                enabled = !isSaving,
                 colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
                 modifier = Modifier.testTag("save_pricing_plan_button")
             ) {
-                Text("Save Plan")
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Saving...")
+                } else {
+                    Text("Save Plan")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = Color.Gray) }
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Close", color = Color.Gray) }
         }
     )
 }
