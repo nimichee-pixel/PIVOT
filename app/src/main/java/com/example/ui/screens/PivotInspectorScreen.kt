@@ -7,101 +7,44 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.*
+import com.example.ui.PivotSessionViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PivotInspectorScreen(
     userRole: String = "nina", // "nina" or "runner"
+    sessionViewModel: PivotSessionViewModel,
     onLogout: () -> Unit
 ) {
     val firstName = if (userRole == "runner") "Photo Runner" else "Nina"
+    val state by sessionViewModel.state.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableStateOf(InspectorTab.ORDERS) }
 
-    var ordersList by remember {
-        mutableStateOf(
-            listOf(
-                PivotOrder(
-                    id = "ord_1",
-                    address = "8421 Piney Branch Rd, Silver Spring, MD",
-                    clientLender = "GroundWorks Valuation",
-                    inspectionType = "Exterior Drive-By BPO & Occupancy",
-                    fee = 75.0,
-                    dueDate = "Today, 5:00 PM",
-                    status = PivotOrderStatus.PENDING.name,
-                    inspectorName = firstName,
-                    checklistItems = listOf(
-                        PivotChecklistItem("chk_1", "Exterior Front & Approach", false),
-                        PivotChecklistItem("chk_2", "Roof & Foundation", false),
-                        PivotChecklistItem("chk_3", "Interior Kitchen & Baths", false),
-                        PivotChecklistItem("chk_4", "Neighborhood / Street Scene", true, "Quiet residential street, well-maintained homes."),
-                        PivotChecklistItem("chk_5", "Repairs Needed / Deferred Maintenance", false)
-                    ),
-                    photos = listOf(
-                        PivotPhotoItem("ph_1", "Street Scene", "sample_street.jpg", "Clear front view captured.")
-                    ),
-                    payoutStatus = "Pending Inspection"
-                ),
-                PivotOrder(
-                    id = "ord_2",
-                    address = "1420 15th St NW #402, Washington, DC",
-                    clientLender = "Class Valuation",
-                    inspectionType = "Interior & Exterior Comprehensive",
-                    fee = 110.0,
-                    dueDate = "Tomorrow, 12:00 PM",
-                    status = PivotOrderStatus.PENDING.name,
-                    inspectorName = firstName,
-                    checklistItems = listOf(
-                        PivotChecklistItem("chk_1", "Exterior Front & Approach", false),
-                        PivotChecklistItem("chk_2", "Roof & Foundation", false),
-                        PivotChecklistItem("chk_3", "Interior Kitchen & Baths", false),
-                        PivotChecklistItem("chk_4", "Neighborhood / Street Scene", false),
-                        PivotChecklistItem("chk_5", "Repairs Needed / Deferred Maintenance", false)
-                    ),
-                    photos = emptyList(),
-                    payoutStatus = "Pending"
-                )
-            )
-        )
-    }
-
-    var vendorCredentials by remember {
-        mutableStateOf(
-            mutableListOf(
-                VendorCredential("vc_1", "Clear Capital", "https://portal.clearcapital.com", "nina_realtor@bpo.com", "••••••••", true),
-                VendorCredential("vc_2", "ServiceLink", "https://vms.servicelink.com", "nina_realtor@bpo.com", "••••••••", true),
-                VendorCredential("vc_3", "SingleSource", "https://singlesource.com", "nina_realtor@bpo.com", "••••••••", false)
-            )
-        )
-    }
-
-    var autoEnrollVendors by remember { mutableStateOf(true) }
-    var autoAcceptOrders by remember { mutableStateOf(true) }
-    var minFeeFilter by remember { mutableStateOf("65") }
-    var maxRadiusFilter by remember { mutableStateOf("25") }
-    var submissionPreference by remember { mutableStateOf("review") } // "review" or "auto"
-
-    var activeInspectionOrder by remember { mutableStateOf<PivotOrder?>(null) }
+    var activeInspectionOrderId by remember { mutableStateOf<String?>(null) }
+    val activeInspectionOrder = activeInspectionOrderId?.let { id -> state.orders.firstOrNull { it.id == id } }
     var showRouteMapModal by remember { mutableStateOf(false) }
     var showAddVendorModal by remember { mutableStateOf(false) }
+    var showMlsAccessModal by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Hello $firstName", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = PivotNavy)) },
                 actions = {
-                    TextButton(onClick = onLogout) {
-                        Icon(Icons.Default.Logout, contentDescription = null, tint = PivotNavy, modifier = Modifier.size(18.dp))
+                    TextButton(onClick = onLogout, modifier = Modifier.testTag("inspector_logout_button")) {
+                        Icon(Icons.Default.Logout, contentDescription = "Log out", tint = PivotNavy, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Logout", color = PivotNavy, fontWeight = FontWeight.SemiBold)
                     }
@@ -120,9 +63,10 @@ fun PivotInspectorScreen(
                     NavigationBarItem(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = null, tint = if (selectedTab == tab) PivotNavy else Color.Gray) },
-                        label = { Text(tab.label, color = if (selectedTab == tab) PivotNavy else Color.Gray, style = MaterialTheme.typography.labelSmall) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = PivotLightBg2)
+                        icon = { Icon(tab.icon, contentDescription = tab.label, tint = if (selectedTab == tab) PivotNavy else Color.Gray) },
+                        label = { Text(tab.label, color = if (selectedTab == tab) PivotNavy else Color.Gray, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = PivotLightBg2),
+                        modifier = Modifier.testTag("inspector_tab_${tab.name.lowercase()}")
                     )
                 }
             }
@@ -131,36 +75,40 @@ fun PivotInspectorScreen(
         Box(modifier = Modifier.padding(padding).fillMaxSize().background(PivotLightBg1)) {
             when (selectedTab) {
                 InspectorTab.ORDERS -> InspectorOrdersView(
-                    orders = ordersList,
-                    onOpenInspection = { order -> activeInspectionOrder = order },
+                    orders = state.orders,
+                    onOpenInspection = { order -> activeInspectionOrderId = order.id },
                     onOpenRouteMap = { showRouteMapModal = true }
                 )
                 InspectorTab.PHOTO_APP -> InspectorPhotoAppView(
-                    orders = ordersList,
-                    onOpenInspection = { order -> activeInspectionOrder = order }
+                    orders = state.orders,
+                    onOpenInspection = { order -> activeInspectionOrderId = order.id }
                 )
                 InspectorTab.VALUATION_SETTINGS -> if (userRole != "runner") {
                     InspectorValuationSettingsView(
-                        submissionPreference = submissionPreference,
-                        onPreferenceChange = { submissionPreference = it }
+                        orders = state.orders,
+                        submissionPreference = state.submissionPreference,
+                        onPreferenceChange = { sessionViewModel.setSubmissionPreference(it) },
+                        onApproveReport = { orderId -> sessionViewModel.approveRealtorReport(orderId) }
                     )
                 }
                 InspectorTab.CREDENTIAL_VAULT -> if (userRole != "runner") {
                     InspectorCredentialVaultView(
-                        credentials = vendorCredentials,
-                        autoEnroll = autoEnrollVendors,
-                        onAutoEnrollChange = { autoEnrollVendors = it },
-                        autoAccept = autoAcceptOrders,
-                        onAutoAcceptChange = { autoAcceptOrders = it },
-                        minFee = minFeeFilter,
-                        onMinFeeChange = { minFeeFilter = it },
-                        maxRadius = maxRadiusFilter,
-                        onMaxRadiusChange = { maxRadiusFilter = it },
+                        mlsCredential = state.mlsCredential,
+                        credentials = state.vendorCredentials,
+                        autoEnroll = state.autoEnrollVendors,
+                        onAutoEnrollChange = { sessionViewModel.setAutoEnroll(it) },
+                        autoAccept = state.autoAcceptOrders,
+                        onAutoAcceptChange = { sessionViewModel.setAutoAccept(it) },
+                        minFee = state.minFeeFilter,
+                        onMinFeeChange = { sessionViewModel.setMinFeeFilter(it) },
+                        maxRadius = state.maxRadiusFilter,
+                        onMaxRadiusChange = { sessionViewModel.setMaxRadiusFilter(it) },
+                        onConfigureMls = { showMlsAccessModal = true },
                         onAddVendor = { showAddVendorModal = true }
                     )
                 }
                 InspectorTab.PAYMENTS -> if (userRole != "runner") {
-                    InspectorPaymentsView(orders = ordersList)
+                    InspectorPaymentsView(orders = state.orders)
                 }
             }
         }
@@ -168,13 +116,12 @@ fun PivotInspectorScreen(
 
     if (activeInspectionOrder != null) {
         InspectionWorkspaceModal(
-            order = activeInspectionOrder!!,
-            submissionPreference = submissionPreference,
-            onUpdateOrder = { updated ->
-                ordersList = ordersList.map { if (it.id == updated.id) updated else it }
-                activeInspectionOrder = updated
+            order = activeInspectionOrder,
+            submissionPreference = state.submissionPreference,
+            onUpdateOrder = { updated, completed ->
+                sessionViewModel.updateOrderFromField(updated, completedPhotos = completed)
             },
-            onDismiss = { activeInspectionOrder = null }
+            onDismiss = { activeInspectionOrderId = null }
         )
     }
 
@@ -189,8 +136,9 @@ fun PivotInspectorScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(color = PivotLightBg2, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("1. 8421 Piney Branch Rd, Silver Spring, MD (Due 5 PM)", fontWeight = FontWeight.Bold, color = PivotNavy)
-                            Text("2. 1420 15th St NW #402, Washington, DC (Due Tomorrow 12 PM)", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            state.orders.forEachIndexed { idx, order ->
+                                Text("${idx + 1}. ${order.address} (Due ${order.dueDate})", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            }
                         }
                     }
                 }
@@ -199,6 +147,61 @@ fun PivotInspectorScreen(
                 Button(onClick = { showRouteMapModal = false }, colors = ButtonDefaults.buttonColors(containerColor = PivotNavy)) {
                     Text("Close")
                 }
+            }
+        )
+    }
+
+    if (showMlsAccessModal) {
+        var boardName by remember { mutableStateOf(state.mlsCredential.boardName) }
+        var endpointUrl by remember { mutableStateOf(state.mlsCredential.resoEndpointUrl.ifBlank { "https://" }) }
+        var bearerToken by remember { mutableStateOf(state.mlsCredential.bearerToken) }
+
+        AlertDialog(
+            containerColor = Color.White,
+            titleContentColor = PivotNavy,
+            textContentColor = PivotNavy,
+            onDismissRequest = { showMlsAccessModal = false },
+            title = { Text("MLS Access Credentials", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = boardName,
+                        onValueChange = { boardName = it },
+                        label = { Text("MLS Board Name (e.g., Bright MLS)") },
+                        modifier = Modifier.fillMaxWidth().testTag("mls_board_input")
+                    )
+                    OutlinedTextField(
+                        value = endpointUrl,
+                        onValueChange = { endpointUrl = it },
+                        label = { Text("RESO Web API Endpoint URL") },
+                        placeholder = { Text("https://api.examplemls.com/OData") },
+                        modifier = Modifier.fillMaxWidth().testTag("mls_endpoint_input")
+                    )
+                    OutlinedTextField(
+                        value = bearerToken,
+                        onValueChange = { bearerToken = it },
+                        label = { Text("Access / Bearer Token") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("mls_token_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (endpointUrl.isNotBlank() && bearerToken.isNotBlank()) {
+                            sessionViewModel.saveMlsCredential(boardName, endpointUrl, bearerToken)
+                            showMlsAccessModal = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                    modifier = Modifier.testTag("save_mls_credentials_button")
+                ) {
+                    Text("Save MLS Access")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMlsAccessModal = false }) { Text("Cancel", color = Color.Gray) }
             }
         )
     }
@@ -220,14 +223,20 @@ fun PivotInspectorScreen(
                     OutlinedTextField(value = vName, onValueChange = { vName = it }, label = { Text("Vendor Name") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = vUrl, onValueChange = { vUrl = it }, label = { Text("Portal URL") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = vUser, onValueChange = { vUser = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = vPass, onValueChange = { vPass = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = vPass,
+                        onValueChange = { vPass = it },
+                        label = { Text("Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         if (vName.isNotBlank() && vUser.isNotBlank()) {
-                            vendorCredentials.add(VendorCredential("vc_${System.currentTimeMillis() % 10000}", vName, vUrl, vUser, "••••••••", true))
+                            sessionViewModel.addVendorCredential(vName, vUrl, vUser)
                             showAddVendorModal = false
                         }
                     },
@@ -300,23 +309,24 @@ fun InspectorOrdersView(
                     HorizontalDivider(color = PivotBorderGray.copy(alpha = 0.5f))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        val statusEnum = PivotOrderStatus.fromRaw(order.status)
                         Surface(
-                            color = when(order.status) {
-                                PivotOrderStatus.COMPLETED.name -> Color(0xFFD1FAE5)
-                                PivotOrderStatus.IN_PROGRESS.name -> Color(0xFFFEF3C7)
-                                PivotOrderStatus.AUTO_SUBMITTED.name -> Color(0xFFE0E7FF)
+                            color = when (statusEnum) {
+                                PivotOrderStatus.COMPLETED, PivotOrderStatus.QC_AUTO_FIXED -> Color(0xFFD1FAE5)
+                                PivotOrderStatus.IN_PROGRESS, PivotOrderStatus.QC_REVIEW -> Color(0xFFFEF3C7)
+                                PivotOrderStatus.AUTO_SUBMITTED, PivotOrderStatus.APPROVED -> Color(0xFFE0E7FF)
                                 else -> Color(0xFFE2E8F0)
                             },
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = order.status,
+                                text = statusEnum.label,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = when(order.status) {
-                                    PivotOrderStatus.COMPLETED.name -> Color(0xFF065F46)
-                                    PivotOrderStatus.IN_PROGRESS.name -> Color(0xFF92400E)
-                                    PivotOrderStatus.AUTO_SUBMITTED.name -> Color(0xFF3730A3)
+                                color = when (statusEnum) {
+                                    PivotOrderStatus.COMPLETED, PivotOrderStatus.QC_AUTO_FIXED -> Color(0xFF065F46)
+                                    PivotOrderStatus.IN_PROGRESS, PivotOrderStatus.QC_REVIEW -> Color(0xFF92400E)
+                                    PivotOrderStatus.AUTO_SUBMITTED, PivotOrderStatus.APPROVED -> Color(0xFF3730A3)
                                     else -> Color(0xFF334155)
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -379,9 +389,13 @@ fun InspectorPhotoAppView(
 
 @Composable
 fun InspectorValuationSettingsView(
+    orders: List<PivotOrder>,
     submissionPreference: String,
-    onPreferenceChange: (String) -> Unit
+    onPreferenceChange: (String) -> Unit,
+    onApproveReport: (String) -> Unit
 ) {
+    val reviewReadyOrders = orders.filter { it.generatedReportText.isNotBlank() }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -398,29 +412,71 @@ fun InspectorValuationSettingsView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("Preferred Submission Workflow", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                    Text("BPO / PCR Processing Preference", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onPreferenceChange("review") },
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().clickable { onPreferenceChange("review") },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         RadioButton(selected = submissionPreference == "review", onClick = { onPreferenceChange("review") })
                         Column {
-                            Text("Review Before Submitting", fontWeight = FontWeight.Bold, color = PivotNavy)
-                            Text("Opens drafted valuation with comps, condition notes & attached photos for you to review and approve.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                            Text("Review First Before Submitting", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            Text("Holds completed reports for your approval before final vendor submission.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                         }
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onPreferenceChange("auto") },
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().clickable { onPreferenceChange("auto") },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         RadioButton(selected = submissionPreference == "auto", onClick = { onPreferenceChange("auto") })
                         Column {
-                            Text("Direct Auto-Submit", fontWeight = FontWeight.Bold, color = PivotNavy)
-                            Text("Automatically completes and submits valuation to the vendor when photos are marked complete.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                            Text("Auto BPO Processing (Direct Auto-Submit)", fontWeight = FontWeight.Bold, color = PivotNavy)
+                            Text("Completes, quality-checks, submits, and resolves post-submission QC automatically.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (reviewReadyOrders.isNotEmpty()) {
+            item {
+                Text("Reports Ready for Review", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+            }
+            items(reviewReadyOrders, key = { it.id }) { order ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${order.reportType} • ${order.address}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = PivotNavy, modifier = Modifier.weight(1f))
+                            Surface(color = PivotLightBg2, shape = RoundedCornerShape(6.dp)) {
+                                Text(PivotOrderStatus.fromRaw(order.status).label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = PivotNavy, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                        }
+                        Surface(color = PivotLightBg1, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = order.generatedReportText.take(600) + if (order.generatedReportText.length > 600) "…" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.DarkGray,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        if (order.status != PivotOrderStatus.APPROVED.name && order.status != PivotOrderStatus.AUTO_SUBMITTED.name && order.status != PivotOrderStatus.QC_AUTO_FIXED.name) {
+                            Button(
+                                onClick = { onApproveReport(order.id) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                modifier = Modifier.fillMaxWidth().testTag("realtor_approve_${order.id}")
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Approve & Submit ${order.reportType}", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -431,6 +487,7 @@ fun InspectorValuationSettingsView(
 
 @Composable
 fun InspectorCredentialVaultView(
+    mlsCredential: MlsAccessCredential,
     credentials: List<VendorCredential>,
     autoEnroll: Boolean,
     onAutoEnrollChange: (Boolean) -> Unit,
@@ -440,6 +497,7 @@ fun InspectorCredentialVaultView(
     onMinFeeChange: (String) -> Unit,
     maxRadius: String,
     onMaxRadiusChange: (String) -> Unit,
+    onConfigureMls: () -> Unit,
     onAddVendor: () -> Unit
 ) {
     LazyColumn(
@@ -447,7 +505,69 @@ fun InspectorCredentialVaultView(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text("Credential Vault & Automation Rules", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PivotNavy)
+            Text("Credential Vault", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PivotNavy)
+        }
+
+        // Dedicated MLS Access Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.HomeWork, contentDescription = null, tint = PivotNavy)
+                            Text("MLS Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                        }
+                        Button(
+                            onClick = onConfigureMls,
+                            colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.testTag("configure_mls_button")
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (mlsCredential.isConfigured) "Update MLS" else "Load MLS")
+                        }
+                    }
+
+                    Surface(color = PivotLightBg2, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = mlsCredential.boardName.ifBlank { "RESO Web API MLS" },
+                                    fontWeight = FontWeight.Bold,
+                                    color = PivotNavy
+                                )
+                                Text(
+                                    text = if (mlsCredential.isConfigured) {
+                                        "Token: ${mlsCredential.maskedToken} • ${mlsCredential.lastSyncedStatus}"
+                                    } else {
+                                        "Add your RESO endpoint URL and access token for live pulls."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.DarkGray
+                                )
+                            }
+                            Surface(
+                                color = if (mlsCredential.isConfigured) Color(0xFFD1FAE5) else Color(0xFFFEF3C7),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = if (mlsCredential.isConfigured) "Loaded" else "Setup Needed",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (mlsCredential.isConfigured) Color(0xFF065F46) else Color(0xFF92400E),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         item {
@@ -459,8 +579,13 @@ fun InspectorCredentialVaultView(
             ) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Credential Vault", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
-                        Button(onClick = onAddVendor, colors = ButtonDefaults.buttonColors(containerColor = PivotNavy), shape = RoundedCornerShape(16.dp)) {
+                        Text("Vendor Portals", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = PivotNavy)
+                        Button(
+                            onClick = onAddVendor,
+                            colors = ButtonDefaults.buttonColors(containerColor = PivotNavy),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.testTag("add_vendor_button")
+                        ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Add Vendor")
@@ -470,12 +595,18 @@ fun InspectorCredentialVaultView(
                     credentials.forEach { vc ->
                         Surface(color = PivotLightBg2, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                                     Text(vc.vendorName, fontWeight = FontWeight.Bold, color = PivotNavy)
                                     Text("User: ${vc.username} • Pass: ${vc.maskedPass}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                                 }
-                                Surface(color = Color(0xFFD1FAE5), shape = RoundedCornerShape(6.dp)) {
-                                    Text("Connected", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF065F46), modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                Surface(color = if (vc.isConnected) Color(0xFFD1FAE5) else Color(0xFFE2E8F0), shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = if (vc.isConnected) "Connected" else "Saved",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (vc.isConnected) Color(0xFF065F46) else Color(0xFF334155),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
                         }
@@ -586,7 +717,7 @@ fun InspectorPaymentsView(orders: List<PivotOrder>) {
 fun InspectionWorkspaceModal(
     order: PivotOrder,
     submissionPreference: String,
-    onUpdateOrder: (PivotOrder) -> Unit,
+    onUpdateOrder: (PivotOrder, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var mutableOrder by remember { mutableStateOf(order) }
@@ -664,13 +795,11 @@ fun InspectionWorkspaceModal(
         confirmButton = {
             Button(
                 onClick = {
-                    val newStatus = if (submissionPreference == "auto") PivotOrderStatus.AUTO_SUBMITTED.name else PivotOrderStatus.COMPLETED.name
-                    val finalStatusLabel = if (submissionPreference == "auto") "Auto-Submitted to Vendor" else "Ready for Review"
-                    val completedOrder = mutableOrder.copy(status = newStatus, payoutStatus = finalStatusLabel)
-                    onUpdateOrder(completedOrder)
+                    onUpdateOrder(mutableOrder, true)
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                modifier = Modifier.testTag("complete_photos_button")
             ) {
                 Text(if (submissionPreference == "auto") "Complete & Auto-Submit" else "Complete Photos")
             }

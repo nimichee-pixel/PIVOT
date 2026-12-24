@@ -10,7 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val FlipLightColorScheme = lightColorScheme(
+private val PivotLightColorScheme = lightColorScheme(
     primary = TerracottaPrimary,
     onPrimary = Color.White,
     primaryContainer = TerracottaSoft,
@@ -36,7 +36,7 @@ private val FlipLightColorScheme = lightColorScheme(
     onErrorContainer = LossCrimson
 )
 
-private val FlipDarkColorScheme = darkColorScheme(
+private val PivotDarkColorScheme = darkColorScheme(
     primary = TerracottaPrimary,
     onPrimary = Color.White,
     primaryContainer = TerracottaDarkContainer,
@@ -62,7 +62,7 @@ private val FlipDarkColorScheme = darkColorScheme(
     onErrorContainer = LossCrimsonSoft
 )
 
-val FlipTrackShapes = Shapes(
+val PivotShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
@@ -71,16 +71,16 @@ val FlipTrackShapes = Shapes(
 )
 
 @Composable
-fun FlipTrackTheme(
+fun PivotTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) FlipDarkColorScheme else FlipLightColorScheme
+    val colorScheme = if (darkTheme) PivotDarkColorScheme else PivotLightColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = FlipTrackTypography,
-        shapes = FlipTrackShapes,
+        typography = PivotTypography,
+        shapes = PivotShapes,
         content = content
     )
 }

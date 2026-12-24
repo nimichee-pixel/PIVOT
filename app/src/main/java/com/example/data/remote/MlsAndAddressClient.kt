@@ -94,7 +94,7 @@ class MlsAndAddressClient {
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val req = chain.request().newBuilder()
-                .header("User-Agent", "Project BuddyAndroid/1.0")
+                .header("User-Agent", "PIVOTAndroid/1.0")
                 .build()
             chain.proceed(req)
         }

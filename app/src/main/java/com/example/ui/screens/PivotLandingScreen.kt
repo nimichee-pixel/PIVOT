@@ -29,7 +29,7 @@ val PivotLightBg2 = Color(0xFFE8F0F8)
 fun PivotLandingScreen(
     onOpenRealtorNina: () -> Unit,
     onOpenRunner: () -> Unit,
-    onOpenAdminKavi: () -> Unit
+    onOpenAdmin: () -> Unit
 ) {
     var showLoginModal by remember { mutableStateOf(false) }
     var showSignupModal by remember { mutableStateOf(false) }
@@ -77,7 +77,7 @@ fun PivotLandingScreen(
                         .width(maxWidth * 0.085f)
                         .height(maxHeight * 0.06f)
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { onOpenAdminKavi() }
+                        .clickable { onOpenAdmin() }
                         .testTag("admin_pill_button")
                 )
             } else {
@@ -101,7 +101,7 @@ fun PivotLandingScreen(
                         .width(maxWidth * 0.40f)
                         .height(maxHeight * 0.065f)
                         .clip(RoundedCornerShape(28.dp))
-                        .clickable { onOpenAdminKavi() }
+                        .clickable { onOpenAdmin() }
                         .testTag("mobile_admin_button")
                 )
             }
@@ -159,7 +159,7 @@ fun PivotLandingScreen(
                         showLoginModal = false
                         val lower = emailInput.lowercase()
                         if (lower.contains("admin")) {
-                            onOpenAdminKavi()
+                            onOpenAdmin()
                         } else if (lower.contains("runner")) {
                             onOpenRunner()
                         } else {
